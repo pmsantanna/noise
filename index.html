@@ -1,106 +1,11 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ruído</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-
-    html, body {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      /* fundo controlado pelo regulador de opacidade (var --bg-alpha) */
-      background: rgba(20, 20, 24, var(--bg-alpha, 0));
-      -webkit-app-region: drag; /* arrastar a janela por qualquer ponto */
-      user-select: none;
-      font-family: system-ui, -apple-system, sans-serif;
-    }
-
-    /* canvas ocupa a janela inteira → orbe sempre no centro exato */
-    #scene {
-      position: absolute;
-      inset: 0;
-      display: block;
-      -webkit-app-region: drag;
-    }
-
-    /* ---- painel de controles (aparece ao mover o mouse) ---- */
-    #hud {
-      position: absolute;
-      left: 50%;
-      bottom: 18px;
-      transform: translateX(-50%);
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 10px 16px;
-      border-radius: 12px;
-      background: rgba(10, 10, 14, 0.55);
-      backdrop-filter: blur(12px);
-      color: #cfd3ff;
-      font-size: 12px;
-      opacity: 0;
-      transition: opacity 0.35s ease;
-      -webkit-app-region: no-drag;
-      white-space: nowrap;
-    }
-    body.hud-visible #hud { opacity: 1; }
-
-    #hud label { opacity: 0.8; }
-
-    #bgAlpha {
-      -webkit-appearance: none;
-      width: 130px;
-      height: 4px;
-      border-radius: 2px;
-      background: linear-gradient(90deg, #37d5f5, #8b5cf6);
-      outline: none;
-      cursor: pointer;
-    }
-    #bgAlpha::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      width: 13px;
-      height: 13px;
-      border-radius: 50%;
-      background: #fff;
-      box-shadow: 0 0 6px rgba(139, 92, 246, 0.9);
-      cursor: pointer;
-    }
-
-    #hud button {
-      background: none;
-      border: 1px solid rgba(207, 211, 255, 0.35);
-      border-radius: 7px;
-      color: #cfd3ff;
-      padding: 3px 9px;
-      font-size: 11px;
-      cursor: pointer;
-    }
-    #hud button:hover { background: rgba(207, 211, 255, 0.15); }
-
-    #micState {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #f87171; /* vermelho = sem microfone (modo demo) */
-    }
-    #micState.live { background: #34d399; } /* verde = microfone ativo */
-  </style>
-</head>
-<body>
-  <canvas id="scene"></canvas>
-
-  <div id="hud">
-    <span id="micState" title="verde: microfone ativo · vermelho: modo demo"></span>
-    <label for="bgAlpha">fundo</label>
-    <input id="bgAlpha" type="range" min="0" max="100" value="0" />
-    <span id="bgAlphaVal">0%</span>
-    <button id="btnMin" title="minimizar">—</button>
-    <button id="btnQuit" title="fechar (Esc)">✕</button>
-  </div>
-
-  <script type="module" src="./src/orb.js"></script>
-</body>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Ruido</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
 </html>

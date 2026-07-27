@@ -1,0 +1,117 @@
+const css = `
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400&display=swap');
+
+:root {
+  --void:     #0b0c0e;
+  --hairline: rgba(220, 230, 234, 0.10);
+  --ash:      #6f7479;
+  --mercury:  #dce6ea;
+  --indigo:   #3e3c82;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html, body, #root { height: 100%; background: transparent; overflow: hidden; }
+
+body {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 300;
+  color: var(--mercury);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+
+/* a janela inteira arrasta; controles reabilitam o clique */
+.shell {
+  -webkit-app-region: drag;
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  border-radius: 14px;
+  overflow: hidden;
+}
+.shell.dropping { box-shadow: inset 0 0 0 1px rgba(220, 230, 234, 0.4); }
+
+.orb { flex: 1; min-height: 0; }
+.orb canvas { display: block; }
+
+/* leitura */
+.readout {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 16px 8px;
+  font-size: 9px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--ash);
+}
+.readout .name {
+  color: var(--mercury);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.readout .hz { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+
+.spectrum { height: 34px; width: 100%; padding: 0 16px; }
+
+/* controles: só existem quando o ponteiro está por perto */
+.controls {
+  display: flex;
+  gap: 4px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--hairline);
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+.shell:hover .controls,
+.shell:focus-within .controls { opacity: 1; transform: none; }
+
+.btn {
+  -webkit-app-region: no-drag;
+  flex: 1;
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  color: var(--ash);
+  font: inherit;
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  padding: 6px 0;
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease;
+}
+.btn:hover { color: var(--mercury); border-color: rgba(220, 230, 234, 0.28); }
+.btn:focus-visible { outline: 1px solid var(--mercury); outline-offset: 2px; }
+.btn[aria-pressed='true'] { color: var(--mercury); border-color: rgba(220, 230, 234, 0.34); }
+
+/* estado vazio e erro ocupam o mesmo lugar, sobre o orbe */
+.notice {
+  position: absolute;
+  left: 0; right: 0;
+  top: 52%;
+  padding: 0 34px;
+  text-align: center;
+  font-size: 9.5px;
+  line-height: 1.9;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--ash);
+  pointer-events: none;
+}
+.notice em { font-style: normal; color: var(--mercury); }
+
+@media (prefers-reduced-motion: reduce) {
+  .controls { transition: none; }
+}
+`
+
+export default css

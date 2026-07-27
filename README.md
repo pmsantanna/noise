@@ -1,43 +1,131 @@
-# ruído
+# Ruído
 
-Orbe wireframe reativo a áudio (Electron + Three.js).
+A chrome orb that sits in the corner of your screen and listens to whatever your machine is playing.
 
-![preview](docs/preview.png)
+Not a full-screen visualizer — a small desktop object. Frameless, transparent, always on top, draggable from anywhere on its body. Controls only appear when the pointer is near it.
 
-## Rodando
+---
+
+## The structure is the spectrum
+
+The sphere is cut into 64 Voronoi cells. Each cell is tuned to one frequency band and moves only when that band has energy.
+
+The cells are seeded on a Fibonacci spiral, then **sorted by latitude**: the band a cell listens to is its height on the sphere. Bass at the south pole, treble at the north. Put on a kick drum and the bottom swells; bring in cymbals and the crown breaks up. The two ends move independently, which is the whole point — a single global amplitude can't show you that.
+
+Cell borders glow. Because neighbouring cells carry neighbouring bands, the seams read as contour lines across the spectrum rather than as decoration.
+
+The strip below the orb draws the same 64 bands. Bar 40 and cell 40 are the same number in the same frame — nothing is recomputed between them.
+
+| Signal | Drives |
+|---|---|
+| Per-band peak, 30 Hz – 16 kHz, log spaced | How far each cell pushes out |
+| Cell latitude | Which band it listens to, and its color |
+| Overall level | Rotation speed |
+| Bass, 20–200 Hz | Global scale |
+| Peak frequency | The Hz readout |
+
+---
+
+## How the cells stay watertight
+
+Each vertex stores its own cell, its nearest neighbouring cell, and how deep inside its own cell it sits. Near a border, displacement blends between the two bands; in the middle of a cell it uses only its own.
+
+Without that blend, two adjacent cells carrying very different energies would displace their shared edge to two different places and tear the mesh open. All of it is computed once at mount — the cells never move in cell-space, they only travel along their normals.
+
+Band amplitudes reach the GPU as a 64×1 data texture, sampled in the vertex shader. A uniform array would have been simpler to read but dynamic indexing into one depends on the GLSL version; a texture works everywhere.
+
+---
+
+## Why the far side is dimmed in the vertex shader
+
+In wireframe the mesh is drawn as `gl.LINES`, and that changes two things people usually assume are handled for them.
+
+Face culling only applies to triangles, so `side` — `FrontSide`, `BackSide`, `DoubleSide` — has no effect at all here: the edges of the far hemisphere rasterize either way. And `gl_FrontFacing` is specified to be `true` for every primitive that isn't a triangle, so a fragment shader cannot tell the two hemispheres apart.
+
+Together those mean a `gl_FrontFacing ? 1.0 : 0.38` dim never fires: the back of the orb draws at full brightness on top of the front, every edge is painted twice, and the overlap reads as hard-edged wedges that look like stray geometry.
+
+The facing term is therefore computed per vertex, as the dot product of the view direction and the normal, and passed down as a varying. `uBack` sets how much brightness the far side keeps. The same value doubles as the Fresnel input, since `1 - abs(facing)` is exactly the silhouette.
+
+---
+
+## Tuning
+
+The knobs live in `shellU` inside `src/components/Orb.jsx`:
+
+| Uniform | Default | What it changes |
+|---|---|---|
+| `uReact` | `0.34` | How hard a loud band pushes its cell out |
+| `uBlend` | `0.40` | Width of the seam where two bands cross-fade. Lower is crisper and more faceted; higher is smoother |
+| `uSeam` | `0.14` | Thickness of the glowing cell border |
+| `uBreath` | `0.22` | Background noise deformation, so it stays alive in silence |
+| `uAlpha` | `0.82` | Overall opacity of the mesh |
+| `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |
+| `uDeep` / `uBright` | indigo / cyan | Ends of the spectrum gradient |
+
+`BAND_COUNT` in `src/audio/bands.js` sets both the cell count and the bar count. 64 reads well at this size; past ~128 the cells get too small to tell apart in a 320 px window.
+
+---
+
+## Audio sources
+
+**System audio** — Press *Listen*. Captures the loopback of your output device, so it reacts to Spotify, YouTube, a game, anything. Windows only: loopback capture is the one thing Chromium exposes on Windows and not on macOS or Linux.
+
+**A file** — Drag an audio file onto the window. Works everywhere. Loops until you stop it.
+
+---
+
+## Controls
+
+| | |
+|---|---|
+| **Listen / Stop** | Connect to or release the system audio |
+| **Pin** | Keep the window above everything, including full-screen apps |
+| **Ghost** | Let clicks pass through to whatever is underneath. Turn it back off from the tray icon — once ghosted, the window can't be clicked |
+| **Hide** | Send it to the tray. Click the tray icon to bring it back |
+
+The tray menu also has *Reset position*, which snaps the window back to the bottom-right corner of whichever monitor your cursor is on.
+
+---
+
+## Running it
 
 ```bash
 npm install
-npm start
+npm run dev
 ```
 
-Requer microfone; sem permissão de áudio o orbe entra em **modo demo**
-(espectro sintético). O indicador no painel mostra o estado: verde =
-microfone ativo, vermelho = demo.
+Two processes start: Vite on 5173 and Electron pointing at it. Edits to `src/` hot-reload; edits to `electron/` need a restart.
 
-## Controles
+To package a Windows installer:
 
-- **Mover o mouse** — mostra o painel (some sozinho após 2,5 s)
-- **Slider "fundo"** — regula a opacidade do fundo da janela, de 0 %
-  (totalmente transparente, só o orbe sobre o desktop) a 100 % (fundo escuro)
-- **Arrastar** — qualquer ponto da janela move o orbe pela tela
-- **Esc / ✕** — fecha · **—** minimiza
+```bash
+npm run dist
+```
 
-## Ajustes desta versão
+---
 
-1. **Orbe centralizado** — o orbe fica na origem da cena com a câmera
-   mirando o centro; no redimensionamento a distância da câmera é
-   recalculada para o orbe permanecer no centro exato em qualquer proporção
-   de janela.
-2. **Janela totalmente transparente** — `BrowserWindow` sem moldura com
-   `transparent: true`, canvas WebGL com alpha e um regulador (slider) para
-   escolher qualquer nível de opacidade do fundo.
-3. **Fluidez** — icosaedro com 80 subdivisões (~128 mil triângulos) e todo o
-   cálculo de deformação (simplex noise 3D em três oitavas) movido para o
-   **vertex shader**: a CPU não toca em nenhum vértice por frame, então a
-   animação roda no limite do monitor mesmo com a malha densa da referência.
-4. **Espectro correto no orbe** — a análise FFT (fftSize 4096) é reduzida a
-   64 bandas em **escala logarítmica** (32 Hz–14 kHz) com compensação de
-   inclinação para os agudos, enviada ao shader como textura 1D e amostrada
-   por vértice: cada região do orbe responde à sua banda real. Além disso,
-   graves movem as formas largas, médios a ondulação e agudos o detalhe fino.
+## Layout
+
+```
+electron/
+  main.js       window, tray, system-audio handler, IPC
+  preload.js    the only bridge into the renderer
+src/
+  App.jsx       widget shell and controls
+  styles.js     tokens and CSS
+  audio/
+    bands.js         log-spaced band splitting, shared by orb and strip
+    useAnalyser.js   capture, FFT, level / bass / centroid
+  components/
+    voronoi.js     seeds, per-vertex cell assignment, band texture
+    Orb.jsx        icosahedron, per-cell displacement, seam glow
+    Spectrum.jsx   the same 64 bands as bars
+```
+
+Audio metrics live in refs, not React state — they change sixty times a second and only the render loop reads them. Only the Hz readout crosses into React, and it does so on a timer.
+
+---
+
+## Stack
+
+Electron 31 · React 18 · Three.js · Vite · Web Audio API
