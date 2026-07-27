@@ -82,10 +82,12 @@ void main() {
 
   // três oitavas de ruído em movimento: ondulação larga, dobras médias e um
   // tremor fino — mantém a superfície fluida mesmo no silêncio
-  float n1 = snoise(position * 1.05 + vec3(0.0, uTime * 0.22, uTime * 0.10));
-  float n2 = snoise(position * 2.30 + vec3(uTime * 0.16, 0.0, -uTime * 0.24));
-  float n3 = snoise(position * 4.80 + vec3(-uTime * 0.30, uTime * 0.12, 0.0));
-  float breath = n1 * 0.60 + n2 * 0.28 + n3 * 0.12;
+  // as oitavas altas são o que enruga a superfície: entram mais graves e
+  // com menos peso do que as largas, senão o orbe ganha textura de casca
+  float n1 = snoise(position * 0.95 + vec3(0.0, uTime * 0.22, uTime * 0.10));
+  float n2 = snoise(position * 1.90 + vec3(uTime * 0.16, 0.0, -uTime * 0.24));
+  float n3 = snoise(position * 3.40 + vec3(-uTime * 0.30, uTime * 0.12, 0.0));
+  float breath = n1 * 0.72 + n2 * 0.22 + n3 * 0.06;
 
   vec3 pos = position + normal * (breath * uBreath + amp * uReact);
 
@@ -139,6 +141,25 @@ void main() {
 }
 `
 
+/**
+ * Subdivisão em função de quantos pixels a malha realmente tem para ocupar.
+ *
+ * O que importa é a área do triângulo na tela, não a contagem. Uma
+ * subdivisão fixa que fica boa num tamanho passa do ponto no outro: as
+ * arestas ficam mais juntas que o pixel, cada uma some por transparência e
+ * o conjunto lê como textura granulada em vez de malha.
+ *
+ * O icosaedro tem 20·(detail+1)² triângulos e o orbe cobre um círculo de
+ * raio ≈0.39·largura, então manter uma área alvo por triângulo dá
+ * detail+1 ∝ largura. A constante sai de ~3.7 px² por triângulo: a malha
+ * continua fina como a referência, mas cada aresta ainda cai num pixel
+ * seu. Na janela de 320 px a subdivisão fixa em 60 dava menos de 1 px².
+ */
+function detailFor(cssWidth, pixelRatio) {
+  const px = cssWidth * pixelRatio
+  return Math.max(10, Math.min(52, Math.round(0.0800 * px) - 1))
+}
+
 export default function Orb({ sample, bands, className }) {
   const mountRef = useRef(null)
 
@@ -151,25 +172,20 @@ export default function Orb({ sample, bands, className }) {
     camera.position.set(0, 0, 5.4)
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    const dpr = Math.min(window.devicePixelRatio, 2)
+    renderer.setPixelRatio(dpr)
     renderer.setClearColor(0x000000, 0)
     mount.appendChild(renderer.domElement)
 
-    // --- geometria e células ---
-    // detail é subdivisão linear: 20·(detail+1)² triângulos. 60 dá ~74k —
-    // a malha densa e fina da referência
-    const geo = new THREE.IcosahedronGeometry(1.55, 60)
     const seeds = fibonacciSeeds(bands.count)
-    assignCells(geo, seeds)
-
     const { tex, data } = createBandTexture(bands.count)
 
     const shellU = {
       uTime:   { value: 0 },
       uBands:  { value: tex },
       uCells:  { value: bands.count },
-      uReact:  { value: 0.34 },
-      uBreath: { value: reduced ? 0.06 : 0.22 },
+      uReact:  { value: reduced ? 0.14 : 0.22 },
+      uBreath: { value: reduced ? 0.05 : 0.13 },
       uDeep:   { value: new THREE.Color(0x9d5cf0) },  // violeta — baixo-direita
       uBright: { value: new THREE.Color(0x84dff2) },  // ciano — alto-esquerda
       // uAlpha subiu de 0.62: a malha de trás não soma mais brilho por cima
@@ -182,18 +198,68 @@ export default function Orb({ sample, bands, className }) {
     // `side` não faz diferença aqui: em wireframe a malha vira gl.LINES e
     // linhas nunca são culled. Quem separa frente de trás é o vFacing do
     // vertex shader, ponderado por uBack.
-    const shell = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+    const shellMat = new THREE.ShaderMaterial({
       uniforms: shellU,
       vertexShader: VERT,
       fragmentShader: FRAG,
       wireframe: true,
       transparent: true,
       depthWrite: false,
-    }))
+      depthTest: true,
+    })
+
+    /**
+     * Passagem só de profundidade, a mesma malha sólida e invisível.
+     *
+     * Sem ela não há nada que decida qual aresta está na frente: as linhas
+     * são finas e não preenchem o buffer de profundidade, então quando uma
+     * saliência passa por cima de outra parte da superfície as duas
+     * desenham por igual e o cruzamento vira aquele emaranhado de
+     * triângulos. Preenchendo a profundidade com a superfície fechada
+     * antes, o que está atrás simplesmente não passa.
+     *
+     * O polygonOffset empurra essa superfície um tico para longe, senão ela
+     * disputa a profundidade com as próprias arestas que deveria deixar
+     * passar e o wireframe pisca.
+     */
+    const depthMat = new THREE.ShaderMaterial({
+      uniforms: shellU,
+      vertexShader: VERT,
+      fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }',
+      colorWrite: false,
+      depthWrite: true,
+      depthTest: true,
+      polygonOffset: true,
+      polygonOffsetFactor: 1.0,
+      polygonOffsetUnits: 1.0,
+    })
 
     const group = new THREE.Group()
-    group.add(shell)
     scene.add(group)
+
+    let geo = null
+    let shell = null
+    let depthPass = null
+    let detail = 0
+
+    const buildGeometry = (next) => {
+      detail = next
+      if (shell) {
+        group.remove(shell, depthPass)
+        geo.dispose()
+      }
+      // detail é subdivisão linear: 20·(detail+1)² triângulos
+      geo = new THREE.IcosahedronGeometry(1.55, detail)
+      assignCells(geo, seeds)
+
+      depthPass = new THREE.Mesh(geo, depthMat)
+      shell = new THREE.Mesh(geo, shellMat)
+      depthPass.renderOrder = 0   // profundidade antes das linhas
+      shell.renderOrder = 1
+      group.add(depthPass, shell)
+    }
+
+    buildGeometry(detailFor(mount.clientWidth || 320, dpr))
 
     const resize = () => {
       const w = mount.clientWidth || 1
@@ -204,6 +270,10 @@ export default function Orb({ sample, bands, className }) {
       renderer.setSize(w, h)
       camera.aspect = w / h
       camera.updateProjectionMatrix()
+
+      // remalhar custa uns centésimos e só acontece na troca de tamanho
+      const next = detailFor(w, dpr)
+      if (next !== detail) buildGeometry(next)
     }
     resize()
     const ro = new ResizeObserver(resize)
@@ -242,7 +312,8 @@ export default function Orb({ sample, bands, className }) {
       ro.disconnect()
       geo.dispose()
       tex.dispose()
-      shell.material.dispose()
+      shellMat.dispose()
+      depthMat.dispose()
       renderer.dispose()
       if (mount.contains(renderer.domElement)) mount.removeChild(renderer.domElement)
     }

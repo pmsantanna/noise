@@ -46,6 +46,16 @@ Band amplitudes reach the GPU as a 64×1 data texture, sampled in the vertex sha
 
 ---
 
+## Hidden lines, and why a wireframe needs a depth pass
+
+Lines are thin. They cover a pixel here and there and leave the depth buffer almost empty, so nothing decides which edge is in front: when a swell passes over another part of the surface, both draw at equal strength and the crossing turns into a tangle of triangles that looks like broken geometry.
+
+So the same mesh is drawn twice. First solid and invisible — `colorWrite: false` — purely to fill the depth buffer with the closed surface. Then the wireframe on top, depth-testing against it. Anything behind the shell now fails the test and never reaches the screen.
+
+A `polygonOffset` pushes that first pass slightly away from the camera. Without it the depth surface competes with the very edges it is supposed to let through, and the wireframe flickers.
+
+---
+
 ## Why the far side is dimmed in the vertex shader
 
 In wireframe the mesh is drawn as `gl.LINES`, and that changes two things people usually assume are handled for them.
@@ -64,8 +74,8 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 
 | Uniform | Default | What it changes |
 |---|---|---|
-| `uReact` | `0.34` | How hard a loud band pushes the surface out |
-| `uBreath` | `0.22` | Background noise deformation, so it stays alive in silence |
+| `uReact` | `0.22` | How hard a loud band pushes the surface out |
+| `uBreath` | `0.13` | Background noise deformation, so it stays alive in silence |
 | `uAlpha` | `0.82` | Overall opacity of the mesh |
 | `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |
 | `uDeep` / `uBright` | indigo / cyan | Ends of the spectrum gradient |
@@ -73,6 +83,8 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 `BAND_COUNT` in `src/audio/bands.js` sets both the cell count and the bar count. 64 reads well at this size; past ~128 the cells get too small to tell apart in a 320 px window.
 
 `K` in `src/components/voronoi.js` is how many bands each vertex averages. Lower is more faceted and more literal about the spectrum; higher is smoother and vaguer. Below 3 the creases start coming back.
+
+Mesh density is not a constant — `detailFor()` in `Orb.jsx` derives it from how many device pixels the orb actually has to fill, so the triangles keep the same size on screen at every window size. A fixed subdivision that looks right at one size overshoots at another: the edges land closer together than a pixel, each fades out on its own, and the whole thing reads as grain rather than mesh.
 
 ---
 
@@ -95,7 +107,12 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 
 **Every one of those is in the tray menu too**, checkboxes included, and the two stay in sync. That is not only convenience: Ghost makes the window ignore the mouse, so the tray is the only way back out of it.
 
-The tray menu also has *Reset position*, which snaps the window back to the bottom-right corner of whichever monitor your cursor is on.
+The tray menu also has:
+
+- **Size** — *Small* 200×238, *Medium* 260×309, *Large* 320×380. Same proportions, so the orb keeps the same share of the window, and the mesh re-tessellates to hold its on-screen density. Resizing anchors the bottom-right corner, so the widget stays in its corner instead of walking out of it.
+- **Reset position** — snaps the window back to the bottom-right corner of whichever monitor your cursor is on.
+
+Size is not remembered between launches; it starts at Large every time.
 
 Drag the window by the orb, the readout, or the spectrum strip. The button row is deliberately not a drag region — an Electron drag region receives no mouse events at all, so anything inside one can never be hovered or clicked.
 

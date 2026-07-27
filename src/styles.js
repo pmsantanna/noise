@@ -112,6 +112,24 @@ body {
 }
 .notice em { font-style: normal; color: var(--mercury); }
 
+/* nos tamanhos menores a moldura encolhe junto — com o espaçamento de
+   letra do tamanho grande, quatro botões não cabem em 200 px */
+@media (max-width: 289px) {
+  .readout  { font-size: 8px; letter-spacing: 0.18em; padding: 0 12px 7px; }
+  .spectrum { height: 28px; padding: 0 12px; }
+  .controls { gap: 3px; padding: 8px 9px 10px; }
+  .btn      { font-size: 7.5px; letter-spacing: 0.1em; padding: 5px 0; }
+  .notice   { font-size: 8.5px; padding: 0 24px; line-height: 1.8; }
+}
+
+@media (max-width: 229px) {
+  .readout  { font-size: 7px; letter-spacing: 0.14em; padding: 0 9px 6px; }
+  .spectrum { height: 22px; padding: 0 9px; }
+  .controls { gap: 2px; padding: 6px 7px 8px; }
+  .btn      { font-size: 6.5px; letter-spacing: 0.06em; padding: 4px 0; }
+  .notice   { font-size: 7.5px; padding: 0 16px; line-height: 1.7; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .controls { transition: none; }
 }

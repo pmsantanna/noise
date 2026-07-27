@@ -1,33 +1,62 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, session, desktopCapturer, screen, nativeImage } = require('electron')
 const path = require('path')
 
-const WIDTH = 320
-const HEIGHT = 380
 const MARGIN = 24
+
+// mesma proporção nos três: o orbe ocupa a mesma fatia da janela em
+// qualquer tamanho
+const SIZES = {
+  small:  { label: 'Small',  width: 200, height: 238 },
+  medium: { label: 'Medium', width: 260, height: 309 },
+  large:  { label: 'Large',  width: 320, height: 380 },
+}
+const DEFAULT_SIZE = 'large'
 
 let win = null
 let tray = null
 
 // espelho do que o renderer está mostrando, só para o menu do tray refletir
 // o estado real dos botões
-const ui = { listening: false, pinned: true, ghost: false }
+const ui = { listening: false, pinned: true, ghost: false, size: DEFAULT_SIZE }
 
 /** Canto inferior direito do monitor onde o cursor está. */
 function cornerPosition() {
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const { x, y, width, height } = display.workArea
+  const { width: w, height: h } = SIZES[ui.size]
   return {
-    x: Math.round(x + width - WIDTH - MARGIN),
-    y: Math.round(y + height - HEIGHT - MARGIN),
+    x: Math.round(x + width - w - MARGIN),
+    y: Math.round(y + height - h - MARGIN),
   }
+}
+
+/**
+ * Troca o tamanho ancorando o canto inferior direito.
+ *
+ * Ancorar importa: o orbe mora num canto da tela, e crescer a partir do
+ * canto superior esquerdo empurraria a janela para fora dele.
+ */
+function applySize(name) {
+  if (!SIZES[name]) return
+  ui.size = name
+  refreshTray()
+  if (!win) return
+
+  const { width, height } = SIZES[name]
+  const b = win.getBounds()
+  const right = b.x + b.width
+  const bottom = b.y + b.height
+
+  win.setBounds({ x: right - width, y: bottom - height, width, height })
 }
 
 function createWindow() {
   const { x, y } = cornerPosition()
+  const { width, height } = SIZES[ui.size]
 
   win = new BrowserWindow({
-    width: WIDTH,
-    height: HEIGHT,
+    width,
+    height,
     x,
     y,
     frame: false,
@@ -116,6 +145,16 @@ function trayMenu() {
       type: 'checkbox',
       checked: ui.ghost,
       click: () => command('toggle-ghost'),
+    },
+    { type: 'separator' },
+    {
+      label: 'Size',
+      submenu: Object.entries(SIZES).map(([name, { label, width, height }]) => ({
+        label: `${label}  ${width}×${height}`,
+        type: 'radio',
+        checked: ui.size === name,
+        click: () => applySize(name),
+      })),
     },
     { type: 'separator' },
     { label: 'Show', click: () => { win ? win.show() : createWindow() } },
