@@ -30,11 +30,19 @@ The strip below the orb draws the same 64 bands. Bar 40 and cell 40 are the same
 
 Displacing along the normal alone pins every vertex to its spot on the sphere. The wave passes underneath a grid that never moves, and the whole thing reads as a rigid net with relief on it.
 
-So vertices are pushed sideways too, along a bounded tangential field, and the fabric itself slides. The field is a vector noise projected onto the tangent plane — projecting rather than building a tangent basis avoids the singularity at the poles, where any basis built from a cross product spins around and leaves a ring of seam.
+So vertices are pushed sideways too, along a bounded tangential field, and the fabric itself slides.
+
+Three things decide whether that reads as flow at all:
+
+**It has to be a stream function, not a vector noise.** Take a scalar noise, project its gradient onto the tangent plane, rotate it 90° with a cross product against the normal. That field is divergence-free, so it preserves area. An arbitrary vector noise projected onto the tangent plane is not: the flow packs the mesh together in one place and thins it out in another, and the surface goes blotchy — dense patches and frayed ones — instead of sliding as one weave. Building the field from a gradient also sidesteps the pole singularity, where any tangent basis built from a cross product spins around and leaves a ring of seam.
+
+**The spatial frequency has to be high enough.** Too low and whole regions move together, and locally coherent motion is indistinguishable from rigid rotation — it disappears into the orb's own spin instead of adding to it. What you see is the shear: neighbours going different ways.
+
+**The magnitude has to be saturated.** Simplex gradients are unbounded and spike well above their mean; one local spike throws a vertex clear of its neighbours and the mesh tears into ribbons. `curl /= 1.0 + length(curl)` keeps it in [0,1) and makes `uFlow` mean something — roughly the peak angular offset, in radians. Strain goes as `uFlow × FLOW_FREQ`; past ~0.2 the weave reads as pulled taffy.
 
 It is a bounded offset, not advection: a vertex wanders around its home and comes back. Integrating the flow would let bands migrate across the orb and the bass would end up at the top.
 
-With rotation and breathing both frozen, a static mesh changes 0% of its interior pixels between frames. With the drift on and everything else still frozen, 33%.
+Measured with rotation and breathing both frozen, so the drift is the only thing left that can move anything: 0% of the interior pixels change between frames without it, 34% with it.
 
 ---
 
@@ -89,7 +97,7 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 | `uReact` | `0.19` | How hard a band pushes the surface out, linearly |
 | `uPeak` | `0.17` | A cubic term on top. It stays near zero until a band is genuinely loud, so the resting surface gets smoother while the peaks go higher — the two are not a trade-off |
 | `uBreath` | `0.10` | Background noise deformation, so it stays alive in silence |
-| `uFlow` | `0.10` | How far the mesh slides tangentially. Zero pins the grid to the sphere |
+| `uFlow` | `0.06` | Peak tangential slide, in radians. Zero pins the grid to the sphere; past ~0.08 at the current `FLOW_FREQ` the weave starts to look stretched |
 | `uAlpha` | `0.82` | Overall opacity of the mesh |
 | `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |
 | `uDeep` / `uBright` | indigo / cyan | Ends of the spectrum gradient |

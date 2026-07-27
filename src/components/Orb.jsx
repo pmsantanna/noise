@@ -76,6 +76,13 @@ float bandAt(float i) {
   return texture2D(uBands, vec2((i + 0.5) / uCells, 0.5)).r;
 }
 
+// função de corrente do fluxo tangencial
+const float FLOW_FREQ = 2.60;
+
+float psi(vec3 p, float t) {
+  return snoise(p * FLOW_FREQ + vec3(0.0, 0.0, t));
+}
+
 void main() {
   float radius = length(position);
   vec3  n = position / radius;
@@ -87,21 +94,43 @@ void main() {
    * malha lê como uma rede rígida com relevo. Empurrando também de lado, o
    * próprio tecido escorre.
    *
-   * O campo é um ruído vetorial projetado no plano tangente. Projetar em
-   * vez de montar uma base tangente evita a singularidade nos polos, onde
-   * qualquer base construída por produto vetorial gira de repente e deixa
-   * um anel de costura.
+   * O campo vem de uma função de corrente: gradiente de um ruído escalar,
+   * projetado no plano tangente e girado 90° por produto vetorial com a
+   * normal. Isso o deixa com divergência nula, ou seja, ele preserva área.
+   *
+   * Isso importa: um ruído vetorial qualquer projetado no tangente tem
+   * divergência, e aí o fluxo comprime a malha num lugar e estica no outro.
+   * A superfície ganha manchas densas e regiões esgarçadas em vez de
+   * escorrer com a trama inteira. Girando o gradiente, o campo só circula.
+   *
+   * A frequência espacial é o que decide se isso lê como fluxo. Em escala
+   * baixa demais regiões inteiras andam juntas, e movimento coerente local
+   * é indistinguível de rotação rígida — some no giro do orbe em vez de
+   * somar. O que se vê é o cisalhamento: vizinhos indo para lados
+   * diferentes.
    *
    * E é deslocamento limitado, não advecção: o vértice passeia em volta da
    * origem e volta. Integrar o fluxo faria as faixas migrarem pelo orbe e o
    * grave acabaria no topo.
    */
-  vec3 g = vec3(
-    snoise(n * 1.10 + vec3( 0.0,  0.0, uTime * 0.13)),
-    snoise(n * 1.10 + vec3(19.1,  3.4, uTime * 0.13)),
-    snoise(n * 1.10 + vec3( 7.7, 12.9, uTime * 0.13))
-  );
-  vec3 dir = normalize(n + (g - n * dot(g, n)) * uFlow);
+  float ft = uTime * 0.42;
+  float e = 0.06;
+  float p0 = psi(n, ft);
+
+  vec3 grad = vec3(
+    psi(n + vec3(e, 0.0, 0.0), ft) - p0,
+    psi(n + vec3(0.0, e, 0.0), ft) - p0,
+    psi(n + vec3(0.0, 0.0, e), ft) - p0
+  ) / (e * FLOW_FREQ);
+
+  // O gradiente do simplex não é limitado: tem picos vários múltiplos acima
+  // da média, e um pico local joga o vértice para longe dos vizinhos —
+  // a malha rasga em tiras. Saturar deixa a magnitude no intervalo [0,1) e
+  // dá sentido a uFlow: o deslocamento angular máximo, em radianos.
+  vec3 curl = cross(n, grad - n * dot(grad, n));
+  curl /= 1.0 + length(curl);
+
+  vec3 dir = normalize(n + curl * uFlow);
 
   // média ponderada das seis faixas mais próximas: campo contínuo, sem
   // fronteira de célula para virar vinco na superfície
@@ -223,7 +252,7 @@ export default function Orb({ sample, bands, className }) {
       uReact:  { value: reduced ? 0.12 : 0.19 },
       uPeak:   { value: reduced ? 0.08 : 0.17 },
       uBreath: { value: reduced ? 0.04 : 0.10 },
-      uFlow:   { value: reduced ? 0.00 : 0.10 },
+      uFlow:   { value: reduced ? 0.00 : 0.06 },
       uDeep:   { value: new THREE.Color(0x9d5cf0) },  // violeta — baixo-direita
       uBright: { value: new THREE.Color(0x84dff2) },  // ciano — alto-esquerda
       // uAlpha subiu de 0.62: a malha de trás não soma mais brilho por cima
