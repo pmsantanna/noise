@@ -110,6 +110,8 @@ npm run dev
 
 Two processes start: Vite on 5173 and Electron pointing at it. Edits to `src/` hot-reload; edits to `electron/` need a restart.
 
+`npm start` is the other way in: no dev server, Electron loads the built `dist/`. Since `dist/` is gitignored, a fresh pull leaves a stale one behind and you get the previous build with none of your changes — so `start` rebuilds first.
+
 To package a Windows installer:
 
 ```bash
