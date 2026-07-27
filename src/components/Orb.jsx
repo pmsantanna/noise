@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { fibonacciSeeds, assignCells, createBandTexture } from './voronoi'
+import { paletteAt } from '../themes'
 
 /* Ashima simplex noise 3D — só para a respiração de fundo */
 const SNOISE = `
@@ -178,8 +179,14 @@ function detailFor(cssWidth, pixelRatio) {
   return Math.max(10, Math.min(52, Math.round(0.0800 * px) - 1))
 }
 
-export default function Orb({ sample, bands, className }) {
+export default function Orb({ sample, bands, theme, className }) {
   const mountRef = useRef(null)
+
+  // o tema vai por ref, não por dependência do efeito: entrar na lista
+  // faria a cena inteira ser derrubada e a geometria remalhada a cada
+  // troca de cor
+  const themeRef = useRef(theme)
+  useEffect(() => { themeRef.current = theme }, [theme])
 
   useEffect(() => {
     const mount = mountRef.current
@@ -206,8 +213,8 @@ export default function Orb({ sample, bands, className }) {
       uPeak:   { value: reduced ? 0.08 : 0.17 },
       uBreath: { value: reduced ? 0.04 : 0.10 },
       uLive:   { value: 0 },
-      uDeep:   { value: new THREE.Color(0x9d5cf0) },  // violeta — baixo-direita
-      uBright: { value: new THREE.Color(0x84dff2) },  // ciano — alto-esquerda
+      uDeep:   { value: new THREE.Color() },  // ponta de baixo, dos graves
+      uBright: { value: new THREE.Color() },  // ponta de cima, dos agudos
       // uAlpha subiu de 0.62: a malha de trás não soma mais brilho por cima
       // da da frente, então o orbe inteiro ficaria mais apagado sem isso
       uAlpha:  { value: 0.82 },
@@ -323,6 +330,12 @@ export default function Orb({ sample, bands, className }) {
       // compasso, desce devagar para a superfície não estalar entre notas.
       live += (loudest - live) * (loudest > live ? 0.30 : 0.05)
       shellU.uLive.value = live
+
+      // relógio absoluto, o mesmo que o espectro usa: com o tempo desde a
+      // montagem os dois divergiriam assim que um deles remontasse
+      const paleta = paletteAt(themeRef.current, performance.now() / 1000)
+      shellU.uDeep.value.setRGB(paleta.deep[0], paleta.deep[1], paleta.deep[2])
+      shellU.uBright.value.setRGB(paleta.bright[0], paleta.bright[1], paleta.bright[2])
 
       shellU.uTime.value = t
 

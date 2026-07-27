@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Orb from './components/Orb'
 import Spectrum from './components/Spectrum'
 import useAnalyser from './audio/useAnalyser'
+import { DEFAULT_THEME, THEMES } from './themes'
 import css from './styles'
 
 // Fora do Electron não existe tray. Os comandos passam a chegar por evento,
@@ -30,6 +31,7 @@ export default function App() {
   const [ghost, setGhost] = useState(false)
   const [spectrum, setSpectrum] = useState(true)
   const [mesh, setMesh] = useState(true)
+  const [theme, setTheme] = useState(DEFAULT_THEME)
   const [dropping, setDropping] = useState(false)
   const [peak, setPeak] = useState(0)
   const dragDepth = useRef(0)
@@ -60,12 +62,16 @@ export default function App() {
     else if (name === 'toggle-ghost') toggleGhost()
     else if (name === 'toggle-spectrum') setSpectrum((on) => !on)
     else if (name === 'toggle-mesh') setMesh((on) => !on)
+    else if (name.startsWith('theme:')) {
+      const escolhido = name.slice(6)
+      if (THEMES[escolhido]) setTheme(escolhido)
+    }
   }), [captureSystem, stop, togglePin, toggleGhost])
 
-  // o tray marca Pin, Ghost, Spectrum e Mesh a partir daqui
+  // o tray marca Pin, Ghost, Spectrum, Mesh e o tema a partir daqui
   useEffect(() => {
-    bridge.reportState({ listening: Boolean(source), pinned, ghost, spectrum, mesh })
-  }, [source, pinned, ghost, spectrum, mesh])
+    bridge.reportState({ listening: Boolean(source), pinned, ghost, spectrum, mesh, theme })
+  }, [source, pinned, ghost, spectrum, mesh, theme])
 
   /**
    * Quem lê o áudio a cada quadro é o loop do orbe. Sem ele montado
@@ -147,7 +153,7 @@ export default function App() {
         onDragLeave={onDragLeave}
         onDrop={onDrop}
       >
-        {mesh && <Orb sample={sample} bands={bands} className="orb" />}
+        {mesh && <Orb sample={sample} bands={bands} theme={theme} className="orb" />}
 
         {mesh && (idle || error) && (
           <p className="notice">
@@ -162,7 +168,7 @@ export default function App() {
           <span className="hz">{peak ? `${peak} Hz` : '—'}</span>
         </div>
 
-        {spectrum && <Spectrum bands={bands} className="spectrum" />}
+        {spectrum && <Spectrum bands={bands} theme={theme} className="spectrum" />}
 
         <div className="controls">
           {source ? (

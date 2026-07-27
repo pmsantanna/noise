@@ -30,7 +30,8 @@
     "productName": "Ruido",
     "files": [
       "dist/**",
-      "electron/**"
+      "electron/**",
+      "shared/**"
     ],
     "win": {
       "target": "nsis"

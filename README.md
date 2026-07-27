@@ -90,7 +90,7 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 | `uBreath` | `0.10` | Background noise deformation, so the same track never draws the same shape twice. Gated by `uLive`, so it is absent in silence |
 | `uAlpha` | `0.82` | Overall opacity of the mesh |
 | `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |
-| `uDeep` / `uBright` | indigo / cyan | Ends of the spectrum gradient |
+| `uDeep` / `uBright` | from the theme | Ends of the spectrum gradient, set per frame rather than at mount |
 
 `BAND_COUNT` in `src/audio/bands.js` sets both the cell count and the bar count. 64 reads well at this size; past ~128 the cells get too small to tell apart in a 320 px window.
 
@@ -122,6 +122,7 @@ Mesh density is not a constant — `detailFor()` in `Orb.jsx` derives it from ho
 The tray menu also has:
 
 - **Size** — *Mini* 160×190, *Small* 200×238, *Medium* 260×309, *Large* 320×380. Same proportions, so the orb keeps the same share of the window, and the mesh re-tessellates to hold its on-screen density. Resizing anchors the bottom-right corner, so the widget stays in its corner instead of walking out of it.
+- **Theme** — *Aurora* (violet → cyan, the default), *Ember* (red → amber), *Moss* (green → lime), *Ice* (blue → near-white), and *Drift*, which rotates the hue continuously: a full turn takes about six minutes, slow enough that you notice it has moved rather than watching it move.
 - **Spectrum** — show or hide the strip under the orb.
 - **Mesh** — turn the orb off and keep only the strip. The window shrinks to fit it — around 60 px tall at Mini, 99 at Large — because an unshrunk window would leave a large transparent area that is invisible but still a drag region, so you would be grabbing the window out of thin air. The renderer measures that height rather than the main process guessing it: the chrome shrinks by media query, so the content height depends on the width in a way only the CSS knows.
 - **Reset position** — snaps the window back to the bottom-right corner of whichever monitor your cursor is on.
@@ -176,6 +177,10 @@ Audio metrics live in refs, not React state — they change sixty times a second
 The per-frame `sample()` call lives in the orb's render loop, so `App` runs its own loop while the orb is switched off. Without that, nothing reads the analyser, the bands stop being filled, and the strip — the one thing left on screen — freezes solid along with the Hz readout.
 
 Outside Electron there is no tray, so the fallback bridge takes commands from a `ruido:command` window event instead. The app stays drivable in a plain browser, which is also how the layouts get checked.
+
+Themes live in `shared/themes.json`, not in a module, because the tray menu needs the list too and the main process is CommonJS — it cannot import `src/themes.js`. Both sides read the one file, so a new theme shows up in the menu instead of the menu holding a copy that goes stale.
+
+`paletteAt(theme, seconds)` is a pure function, and both the orb and the strip call it from their own render loops with `performance.now()`. That is what keeps the two halves the same colour while Drift rotates, with no shared state between them — and the clock has to be absolute, since a clock started at mount would put the halves out of step the moment one of them remounts.
 
 ---
 

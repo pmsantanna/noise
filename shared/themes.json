@@ -1,0 +1,26 @@
+{
+  "aurora": {
+    "label": "Aurora",
+    "deep": [0.616, 0.361, 0.941],
+    "bright": [0.518, 0.875, 0.949]
+  },
+  "ember": {
+    "label": "Ember",
+    "deep": [0.878, 0.263, 0.247],
+    "bright": [1.0, 0.741, 0.361]
+  },
+  "moss": {
+    "label": "Moss",
+    "deep": [0.161, 0.596, 0.435],
+    "bright": [0.788, 0.918, 0.435]
+  },
+  "ice": {
+    "label": "Ice",
+    "deep": [0.31, 0.49, 0.839],
+    "bright": [0.839, 0.949, 1.0]
+  },
+  "drift": {
+    "label": "Drift  (cycling)",
+    "cycle": true
+  }
+}

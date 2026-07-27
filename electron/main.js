@@ -13,6 +13,10 @@ const SIZES = {
 }
 const DEFAULT_SIZE = 'large'
 
+// A mesma lista que o renderer usa. Em JSON justamente para caber nos dois
+// lados: aqui é CommonJS e não dá para importar o módulo ES de src/.
+const THEMES = require('../shared/themes.json')
+
 let win = null
 let tray = null
 
@@ -25,6 +29,7 @@ const ui = {
   spectrum: true,
   mesh: true,
   size: DEFAULT_SIZE,
+  theme: 'aurora',
 }
 
 /** Canto inferior direito do monitor onde o cursor está. */
@@ -188,6 +193,15 @@ function trayMenu() {
       click: () => command('toggle-mesh'),
     },
     { type: 'separator' },
+    {
+      label: 'Theme',
+      submenu: Object.entries(THEMES).map(([name, { label }]) => ({
+        label,
+        type: 'radio',
+        checked: ui.theme === name,
+        click: () => command(`theme:${name}`),
+      })),
+    },
     {
       label: 'Size',
       submenu: Object.entries(SIZES).map(([name, { label, width, height }]) => ({
