@@ -24,7 +24,12 @@ export function fibonacciSeeds(n) {
   return pts
 }
 
-const K = 4   // quantas faixas cada vértice mistura
+// Quantas faixas cada vértice mistura.
+//
+// 6 em vez de 4 porque uma faixa forte e estreita — um bumbo, que é
+// justamente banda estreita — empurrava só a sua vizinhança imediata e
+// levantava um cone. Com a vizinhança mais larga o mesmo pico vira cúpula.
+const K = 6
 
 /**
  * Para cada vértice: as K faixas mais próximas e o peso de cada uma.
@@ -53,8 +58,12 @@ export function assignCells(geometry, seeds) {
   const pos = geometry.attributes.position
   const n = pos.count
 
-  const cells = new Float32Array(n * 4)
-  const weights = new Float32Array(n * 4)
+  // seis faixas não cabem num atributo só: vão em dois vec4, com as duas
+  // últimas casas do segundo zeradas
+  const cellsA = new Float32Array(n * 4)
+  const cellsB = new Float32Array(n * 4)
+  const weightsA = new Float32Array(n * 4)
+  const weightsB = new Float32Array(n * 4)
 
   const v = new THREE.Vector3()
 
@@ -85,24 +94,31 @@ export function assignCells(geometry, seeds) {
     const cut = Math.acos(Math.min(1, Math.max(-1, dots[K])))
     let sum = 0
 
+    const w = new Float64Array(K)
     for (let k = 0; k < K; k++) {
       const ang = Math.acos(Math.min(1, Math.max(-1, dots[k])))
       const t = cut > 0 ? Math.max(0, 1 - ang / cut) : 1
-      const w = t * t
-      cells[i * 4 + k] = idx[k]
-      weights[i * 4 + k] = w
-      sum += w
+      w[k] = t * t
+      sum += w[k]
     }
 
     // normaliza: o deslocamento é média, não soma — senão vértices com mais
     // vizinhas próximas inchariam sozinhos
     const inv = sum > 0 ? 1 / sum : 0
-    for (let k = 0; k < K; k++) weights[i * 4 + k] *= inv
-    if (sum === 0) weights[i * 4] = 1
+    for (let k = 0; k < K; k++) {
+      const target = k < 4 ? cellsA : cellsB
+      const wTarget = k < 4 ? weightsA : weightsB
+      const slot = i * 4 + (k % 4)
+      target[slot] = idx[k]
+      wTarget[slot] = w[k] * inv
+    }
+    if (sum === 0) weightsA[i * 4] = 1
   }
 
-  geometry.setAttribute('aCells', new THREE.BufferAttribute(cells, 4))
-  geometry.setAttribute('aWeights', new THREE.BufferAttribute(weights, 4))
+  geometry.setAttribute('aCells', new THREE.BufferAttribute(cellsA, 4))
+  geometry.setAttribute('aCellsB', new THREE.BufferAttribute(cellsB, 4))
+  geometry.setAttribute('aWeights', new THREE.BufferAttribute(weightsA, 4))
+  geometry.setAttribute('aWeightsB', new THREE.BufferAttribute(weightsB, 4))
 }
 
 /**

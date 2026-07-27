@@ -26,19 +26,31 @@ The strip below the orb draws the same 64 bands. Bar 40 and cell 40 are the same
 
 ---
 
+## The mesh flows, it does not just ripple
+
+Displacing along the normal alone pins every vertex to its spot on the sphere. The wave passes underneath a grid that never moves, and the whole thing reads as a rigid net with relief on it.
+
+So vertices are pushed sideways too, along a bounded tangential field, and the fabric itself slides. The field is a vector noise projected onto the tangent plane — projecting rather than building a tangent basis avoids the singularity at the poles, where any basis built from a cross product spins around and leaves a ring of seam.
+
+It is a bounded offset, not advection: a vertex wanders around its home and comes back. Integrating the flow would let bands migrate across the orb and the bass would end up at the top.
+
+With rotation and breathing both frozen, a static mesh changes 0% of its interior pixels between frames. With the drift on and everything else still frozen, 33%.
+
+---
+
 ## Why the surface has no seams
 
 A hard partition leaves a mark. Where two neighbouring cells carry different energies, the surface creases along their shared edge, and the full set of those creases draws a net of contour lines that reads as foam or waves across the orb.
 
 Blending the two nearest cells softens the edge between them, but not the points where three cells meet — and those vertices are exactly what ties the creases together into a network.
 
-So each vertex takes a weighted average of its **four** nearest bands, with
+So each vertex takes a weighted average of its **K** nearest bands, with
 
 ```
-w = (1 - d / d₅)²
+w = (1 - d / d_K+1)²
 ```
 
-where `d` is the angular distance to that seed and `d₅` the distance to the first seed outside the set. The fourth weight reaches zero precisely when it ties with the fifth, which is the moment the two swap places — so the field crosses the swap without a step. No borders, no creases, no contours, and the mesh stays watertight for free.
+where `d` is the angular distance to that seed and `d_K+1` the distance to the first seed outside the set. The last weight reaches zero precisely when it ties with the next one out, which is the moment the two swap places — so the field crosses the swap without a step. No borders, no creases, no contours, and the mesh stays watertight for free.
 
 All of it is computed once at mount — the cells never move in cell-space, they only travel along their normals.
 
@@ -74,15 +86,17 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 
 | Uniform | Default | What it changes |
 |---|---|---|
-| `uReact` | `0.22` | How hard a loud band pushes the surface out |
-| `uBreath` | `0.13` | Background noise deformation, so it stays alive in silence |
+| `uReact` | `0.19` | How hard a band pushes the surface out, linearly |
+| `uPeak` | `0.17` | A cubic term on top. It stays near zero until a band is genuinely loud, so the resting surface gets smoother while the peaks go higher — the two are not a trade-off |
+| `uBreath` | `0.10` | Background noise deformation, so it stays alive in silence |
+| `uFlow` | `0.10` | How far the mesh slides tangentially. Zero pins the grid to the sphere |
 | `uAlpha` | `0.82` | Overall opacity of the mesh |
 | `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |
 | `uDeep` / `uBright` | indigo / cyan | Ends of the spectrum gradient |
 
 `BAND_COUNT` in `src/audio/bands.js` sets both the cell count and the bar count. 64 reads well at this size; past ~128 the cells get too small to tell apart in a 320 px window.
 
-`K` in `src/components/voronoi.js` is how many bands each vertex averages. Lower is more faceted and more literal about the spectrum; higher is smoother and vaguer. Below 3 the creases start coming back.
+`K` in `src/components/voronoi.js` is how many bands each vertex averages — 6. Lower is more faceted and more literal about the spectrum; higher is smoother and vaguer. Below 3 the creases start coming back. It went from 4 to 6 because a loud narrow band — a kick drum is exactly that — pushed only its immediate neighbourhood and raised a cone; a wider neighbourhood turns the same peak into a dome.
 
 Mesh density is not a constant — `detailFor()` in `Orb.jsx` derives it from how many device pixels the orb actually has to fill, so the triangles keep the same size on screen at every window size. A fixed subdivision that looks right at one size overshoots at another: the edges land closer together than a pixel, each fades out on its own, and the whole thing reads as grain rather than mesh.
 

@@ -57,10 +57,14 @@ uniform float     uTime;
 uniform sampler2D uBands;
 uniform float     uCells;
 uniform float     uReact;   // quanto a faixa empurra a superfície para fora
+uniform float     uPeak;    // reforço que só acorda nos picos
 uniform float     uBreath;  // deformação de fundo, para não morrer no silêncio
+uniform float     uFlow;    // quanto a malha escorrega pela superfície
 
 attribute vec4 aCells;
+attribute vec4 aCellsB;
 attribute vec4 aWeights;
+attribute vec4 aWeightsB;
 
 varying float vFacing;
 varying float vAmp;
@@ -73,23 +77,55 @@ float bandAt(float i) {
 }
 
 void main() {
-  // média ponderada das quatro faixas mais próximas: campo contínuo, sem
+  float radius = length(position);
+  vec3  n = position / radius;
+
+  /* Deriva tangencial.
+   *
+   * Deslocar só ao longo da normal deixa cada vértice preso à sua posição
+   * na esfera: a onda passa por baixo de um grid que não sai do lugar, e a
+   * malha lê como uma rede rígida com relevo. Empurrando também de lado, o
+   * próprio tecido escorre.
+   *
+   * O campo é um ruído vetorial projetado no plano tangente. Projetar em
+   * vez de montar uma base tangente evita a singularidade nos polos, onde
+   * qualquer base construída por produto vetorial gira de repente e deixa
+   * um anel de costura.
+   *
+   * E é deslocamento limitado, não advecção: o vértice passeia em volta da
+   * origem e volta. Integrar o fluxo faria as faixas migrarem pelo orbe e o
+   * grave acabaria no topo.
+   */
+  vec3 g = vec3(
+    snoise(n * 1.10 + vec3( 0.0,  0.0, uTime * 0.13)),
+    snoise(n * 1.10 + vec3(19.1,  3.4, uTime * 0.13)),
+    snoise(n * 1.10 + vec3( 7.7, 12.9, uTime * 0.13))
+  );
+  vec3 dir = normalize(n + (g - n * dot(g, n)) * uFlow);
+
+  // média ponderada das seis faixas mais próximas: campo contínuo, sem
   // fronteira de célula para virar vinco na superfície
-  float amp = aWeights.x * bandAt(aCells.x)
-            + aWeights.y * bandAt(aCells.y)
-            + aWeights.z * bandAt(aCells.z)
-            + aWeights.w * bandAt(aCells.w);
+  float amp = dot(aWeights,  vec4(bandAt(aCells.x),  bandAt(aCells.y),
+                                  bandAt(aCells.z),  bandAt(aCells.w)))
+            + dot(aWeightsB, vec4(bandAt(aCellsB.x), bandAt(aCellsB.y),
+                                  bandAt(aCellsB.z), bandAt(aCellsB.w)));
 
   // três oitavas de ruído em movimento: ondulação larga, dobras médias e um
-  // tremor fino — mantém a superfície fluida mesmo no silêncio
+  // tremor fino — mantém a superfície fluida mesmo no silêncio.
   // as oitavas altas são o que enruga a superfície: entram mais graves e
-  // com menos peso do que as largas, senão o orbe ganha textura de casca
-  float n1 = snoise(position * 0.95 + vec3(0.0, uTime * 0.22, uTime * 0.10));
-  float n2 = snoise(position * 1.90 + vec3(uTime * 0.16, 0.0, -uTime * 0.24));
-  float n3 = snoise(position * 3.40 + vec3(-uTime * 0.30, uTime * 0.12, 0.0));
-  float breath = n1 * 0.72 + n2 * 0.22 + n3 * 0.06;
+  // com menos peso do que as largas, senão o orbe ganha textura de casca.
+  // amostradas na direção já derivada, então o relevo escorre junto
+  vec3 q = dir * radius;
+  float n1 = snoise(q * 0.90 + vec3(0.0, uTime * 0.22, uTime * 0.10));
+  float n2 = snoise(q * 1.75 + vec3(uTime * 0.16, 0.0, -uTime * 0.24));
+  float n3 = snoise(q * 3.10 + vec3(-uTime * 0.30, uTime * 0.12, 0.0));
+  float breath = n1 * 0.78 + n2 * 0.18 + n3 * 0.04;
 
-  vec3 pos = position + normal * (breath * uBreath + amp * uReact);
+  // o termo cúbico só sai do chão quando a faixa está mesmo forte: o
+  // repouso fica mais liso e o pico sobe bem mais alto que antes
+  float push = amp * uReact + amp * amp * amp * uPeak;
+
+  vec3 pos = dir * (radius + breath * uBreath + push);
 
   vAmp = amp;
 
@@ -102,7 +138,7 @@ void main() {
   // dobrando cada aresta. Com o produto escalar entre a direção da câmera e
   // a normal, o lado oposto fica identificável em qualquer primitiva.
   vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-  vFacing = dot(normalize(-mv.xyz), normalize(normalMatrix * normal));
+  vFacing = dot(normalize(-mv.xyz), normalize(normalMatrix * dir));
 
   gl_Position = projectionMatrix * mv;
   vNdc = gl_Position.xy / gl_Position.w;
@@ -184,8 +220,10 @@ export default function Orb({ sample, bands, className }) {
       uTime:   { value: 0 },
       uBands:  { value: tex },
       uCells:  { value: bands.count },
-      uReact:  { value: reduced ? 0.14 : 0.22 },
-      uBreath: { value: reduced ? 0.05 : 0.13 },
+      uReact:  { value: reduced ? 0.12 : 0.19 },
+      uPeak:   { value: reduced ? 0.08 : 0.17 },
+      uBreath: { value: reduced ? 0.04 : 0.10 },
+      uFlow:   { value: reduced ? 0.00 : 0.10 },
       uDeep:   { value: new THREE.Color(0x9d5cf0) },  // violeta — baixo-direita
       uBright: { value: new THREE.Color(0x84dff2) },  // ciano — alto-esquerda
       // uAlpha subiu de 0.62: a malha de trás não soma mais brilho por cima
