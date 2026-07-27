@@ -21,28 +21,19 @@ The strip below the orb draws the same 64 bands. Bar 40 and cell 40 are the same
 | Per-band peak, 30 Hz – 16 kHz, log spaced | How far each cell pushes out |
 | Cell latitude | Which band it listens to, and its color |
 | Overall level | Rotation speed |
+| Loudest band | Whether the background noise runs at all |
 | Bass, 20–200 Hz | Global scale |
 | Peak frequency | The Hz readout |
 
 ---
 
-## The mesh flows, it does not just ripple
+## Silence is a sphere
 
-Displacing along the normal alone pins every vertex to its spot on the sphere. The wave passes underneath a grid that never moves, and the whole thing reads as a rigid net with relief on it.
+Nothing deforms the orb unless the audio does. In silence every band is zero, the background noise is gated shut, and what is left is a plain sphere — measured at 0.2% deviation from a perfect circle across 180 radii. Put a track on and the same measurement goes to 2.2%, with the radius up 14%.
 
-So vertices are pushed sideways too, along a bounded tangential field, and the fabric itself slides.
+The noise is there so the drawing does not repeat: without it, two passes of the same track give the same shape twice. But it is gated on `uLive`, taken from the loudest band rather than the mean level — bands already arrive normalised to 0..1, so any real audio opens the gate with no calibration constant to tune, and silence closes it completely. Fast attack so the first bar is not missed, slow release so the surface does not snap between notes.
 
-Three things decide whether that reads as flow at all:
-
-**It has to be a stream function, not a vector noise.** Take a scalar noise, project its gradient onto the tangent plane, rotate it 90° with a cross product against the normal. That field is divergence-free, so it preserves area. An arbitrary vector noise projected onto the tangent plane is not: the flow packs the mesh together in one place and thins it out in another, and the surface goes blotchy — dense patches and frayed ones — instead of sliding as one weave. Building the field from a gradient also sidesteps the pole singularity, where any tangent basis built from a cross product spins around and leaves a ring of seam.
-
-**The spatial frequency has to be high enough.** Too low and whole regions move together, and locally coherent motion is indistinguishable from rigid rotation — it disappears into the orb's own spin instead of adding to it. What you see is the shear: neighbours going different ways.
-
-**The magnitude has to be saturated.** Simplex gradients are unbounded and spike well above their mean; one local spike throws a vertex clear of its neighbours and the mesh tears into ribbons. `curl /= 1.0 + length(curl)` keeps it in [0,1) and makes `uFlow` mean something — roughly the peak angular offset, in radians. Strain goes as `uFlow × FLOW_FREQ`; past ~0.2 the weave reads as pulled taffy.
-
-It is a bounded offset, not advection: a vertex wanders around its home and comes back. Integrating the flow would let bands migrate across the orb and the bass would end up at the top.
-
-Measured with rotation and breathing both frozen, so the drift is the only thing left that can move anything: 0% of the interior pixels change between frames without it, 34% with it.
+The mesh itself is fixed to the sphere and only travels along its normals. A tangential drift was tried — it made the surface swirl on its own whether or not anything was playing, which is the opposite of the point.
 
 ---
 
@@ -96,8 +87,7 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 |---|---|---|
 | `uReact` | `0.19` | How hard a band pushes the surface out, linearly |
 | `uPeak` | `0.17` | A cubic term on top. It stays near zero until a band is genuinely loud, so the resting surface gets smoother while the peaks go higher — the two are not a trade-off |
-| `uBreath` | `0.10` | Background noise deformation, so it stays alive in silence |
-| `uFlow` | `0.06` | Peak tangential slide, in radians. Zero pins the grid to the sphere; past ~0.08 at the current `FLOW_FREQ` the weave starts to look stretched |
+| `uBreath` | `0.10` | Background noise deformation, so the same track never draws the same shape twice. Gated by `uLive`, so it is absent in silence |
 | `uAlpha` | `0.82` | Overall opacity of the mesh |
 | `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |
 | `uDeep` / `uBright` | indigo / cyan | Ends of the spectrum gradient |

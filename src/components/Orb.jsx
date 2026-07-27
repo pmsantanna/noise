@@ -58,8 +58,8 @@ uniform sampler2D uBands;
 uniform float     uCells;
 uniform float     uReact;   // quanto a faixa empurra a superfície para fora
 uniform float     uPeak;    // reforço que só acorda nos picos
-uniform float     uBreath;  // deformação de fundo, para não morrer no silêncio
-uniform float     uFlow;    // quanto a malha escorrega pela superfície
+uniform float     uBreath;  // ruído de fundo, para o desenho não se repetir
+uniform float     uLive;    // 0 no silêncio, 1 tocando — porta do ruído
 
 attribute vec4 aCells;
 attribute vec4 aCellsB;
@@ -76,61 +76,9 @@ float bandAt(float i) {
   return texture2D(uBands, vec2((i + 0.5) / uCells, 0.5)).r;
 }
 
-// função de corrente do fluxo tangencial
-const float FLOW_FREQ = 2.60;
-
-float psi(vec3 p, float t) {
-  return snoise(p * FLOW_FREQ + vec3(0.0, 0.0, t));
-}
-
 void main() {
   float radius = length(position);
   vec3  n = position / radius;
-
-  /* Deriva tangencial.
-   *
-   * Deslocar só ao longo da normal deixa cada vértice preso à sua posição
-   * na esfera: a onda passa por baixo de um grid que não sai do lugar, e a
-   * malha lê como uma rede rígida com relevo. Empurrando também de lado, o
-   * próprio tecido escorre.
-   *
-   * O campo vem de uma função de corrente: gradiente de um ruído escalar,
-   * projetado no plano tangente e girado 90° por produto vetorial com a
-   * normal. Isso o deixa com divergência nula, ou seja, ele preserva área.
-   *
-   * Isso importa: um ruído vetorial qualquer projetado no tangente tem
-   * divergência, e aí o fluxo comprime a malha num lugar e estica no outro.
-   * A superfície ganha manchas densas e regiões esgarçadas em vez de
-   * escorrer com a trama inteira. Girando o gradiente, o campo só circula.
-   *
-   * A frequência espacial é o que decide se isso lê como fluxo. Em escala
-   * baixa demais regiões inteiras andam juntas, e movimento coerente local
-   * é indistinguível de rotação rígida — some no giro do orbe em vez de
-   * somar. O que se vê é o cisalhamento: vizinhos indo para lados
-   * diferentes.
-   *
-   * E é deslocamento limitado, não advecção: o vértice passeia em volta da
-   * origem e volta. Integrar o fluxo faria as faixas migrarem pelo orbe e o
-   * grave acabaria no topo.
-   */
-  float ft = uTime * 0.42;
-  float e = 0.06;
-  float p0 = psi(n, ft);
-
-  vec3 grad = vec3(
-    psi(n + vec3(e, 0.0, 0.0), ft) - p0,
-    psi(n + vec3(0.0, e, 0.0), ft) - p0,
-    psi(n + vec3(0.0, 0.0, e), ft) - p0
-  ) / (e * FLOW_FREQ);
-
-  // O gradiente do simplex não é limitado: tem picos vários múltiplos acima
-  // da média, e um pico local joga o vértice para longe dos vizinhos —
-  // a malha rasga em tiras. Saturar deixa a magnitude no intervalo [0,1) e
-  // dá sentido a uFlow: o deslocamento angular máximo, em radianos.
-  vec3 curl = cross(n, grad - n * dot(grad, n));
-  curl /= 1.0 + length(curl);
-
-  vec3 dir = normalize(n + curl * uFlow);
 
   // média ponderada das seis faixas mais próximas: campo contínuo, sem
   // fronteira de célula para virar vinco na superfície
@@ -139,22 +87,27 @@ void main() {
             + dot(aWeightsB, vec4(bandAt(aCellsB.x), bandAt(aCellsB.y),
                                   bandAt(aCellsB.z), bandAt(aCellsB.w)));
 
-  // três oitavas de ruído em movimento: ondulação larga, dobras médias e um
-  // tremor fino — mantém a superfície fluida mesmo no silêncio.
-  // as oitavas altas são o que enruga a superfície: entram mais graves e
-  // com menos peso do que as largas, senão o orbe ganha textura de casca.
-  // amostradas na direção já derivada, então o relevo escorre junto
-  vec3 q = dir * radius;
-  float n1 = snoise(q * 0.90 + vec3(0.0, uTime * 0.22, uTime * 0.10));
-  float n2 = snoise(q * 1.75 + vec3(uTime * 0.16, 0.0, -uTime * 0.24));
-  float n3 = snoise(q * 3.10 + vec3(-uTime * 0.30, uTime * 0.12, 0.0));
-  float breath = n1 * 0.78 + n2 * 0.18 + n3 * 0.04;
+  /* Ruído de fundo, mas só enquanto há som.
+   *
+   * Ele existe para o desenho não se repetir: sem isso, duas passagens da
+   * mesma faixa dão exatamente a mesma forma. Deixá-lo ligado o tempo todo
+   * é o que fazia o orbe ondular sozinho no silêncio, quando ele deveria
+   * ser só uma esfera. uLive vem do pico das faixas, então é zero sem
+   * áudio e a superfície fecha numa esfera limpa.
+   *
+   * As oitavas altas são o que enruga: entram mais graves e com menos peso
+   * do que as largas, senão a superfície ganha textura de casca.
+   */
+  float n1 = snoise(position * 0.90 + vec3(0.0, uTime * 0.22, uTime * 0.10));
+  float n2 = snoise(position * 1.75 + vec3(uTime * 0.16, 0.0, -uTime * 0.24));
+  float n3 = snoise(position * 3.10 + vec3(-uTime * 0.30, uTime * 0.12, 0.0));
+  float breath = (n1 * 0.78 + n2 * 0.18 + n3 * 0.04) * uLive;
 
   // o termo cúbico só sai do chão quando a faixa está mesmo forte: o
   // repouso fica mais liso e o pico sobe bem mais alto que antes
   float push = amp * uReact + amp * amp * amp * uPeak;
 
-  vec3 pos = dir * (radius + breath * uBreath + push);
+  vec3 pos = n * (radius + breath * uBreath + push);
 
   vAmp = amp;
 
@@ -167,7 +120,7 @@ void main() {
   // dobrando cada aresta. Com o produto escalar entre a direção da câmera e
   // a normal, o lado oposto fica identificável em qualquer primitiva.
   vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-  vFacing = dot(normalize(-mv.xyz), normalize(normalMatrix * dir));
+  vFacing = dot(normalize(-mv.xyz), normalize(normalMatrix * n));
 
   gl_Position = projectionMatrix * mv;
   vNdc = gl_Position.xy / gl_Position.w;
@@ -252,7 +205,7 @@ export default function Orb({ sample, bands, className }) {
       uReact:  { value: reduced ? 0.12 : 0.19 },
       uPeak:   { value: reduced ? 0.08 : 0.17 },
       uBreath: { value: reduced ? 0.04 : 0.10 },
-      uFlow:   { value: reduced ? 0.00 : 0.06 },
+      uLive:   { value: 0 },
       uDeep:   { value: new THREE.Color(0x9d5cf0) },  // violeta — baixo-direita
       uBright: { value: new THREE.Color(0x84dff2) },  // ciano — alto-esquerda
       // uAlpha subiu de 0.62: a malha de trás não soma mais brilho por cima
@@ -348,17 +301,28 @@ export default function Orb({ sample, bands, className }) {
 
     const clock = new THREE.Clock()
     let raf
+    let live = 0
 
     const tick = () => {
       const t = clock.getElapsedTime()
       const m = sample()
 
-      // envia as faixas para a GPU
+      // envia as faixas para a GPU, e de quebra descobre a mais forte
       const v = bands.values
+      let loudest = 0
       for (let i = 0; i < bands.count; i++) {
         data[i * 4] = Math.min(255, Math.round(v[i] * 255))
+        if (v[i] > loudest) loudest = v[i]
       }
       tex.needsUpdate = true
+
+      // A porta do ruído sai do pico das faixas, não do nível médio: as
+      // faixas já vêm normalizadas em 0..1, então qualquer áudio real abre
+      // a porta sem precisar de constante de calibração, e o silêncio a
+      // fecha por completo. Sobe rápido para não perder o primeiro
+      // compasso, desce devagar para a superfície não estalar entre notas.
+      live += (loudest - live) * (loudest > live ? 0.30 : 0.05)
+      shellU.uLive.value = live
 
       shellU.uTime.value = t
 
