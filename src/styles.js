@@ -130,6 +130,17 @@ body {
   .notice   { font-size: 7.5px; padding: 0 16px; line-height: 1.7; }
 }
 
+/* No Mini o espaçamento entre letras é o que estoura: some por completo,
+   e o nome da faixa perde o lugar para os Hz em vez de espremer os dois */
+@media (max-width: 189px) {
+  .readout      { font-size: 6.5px; letter-spacing: 0.08em; padding: 0 7px 5px; gap: 6px; }
+  .readout .name { min-width: 0; }
+  .spectrum     { height: 18px; padding: 0 7px; }
+  .controls     { gap: 2px; padding: 5px 5px 6px; }
+  .btn          { font-size: 6px; letter-spacing: 0; padding: 4px 0; }
+  .notice       { font-size: 7px; padding: 0 10px; line-height: 1.65; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .controls { transition: none; }
 }

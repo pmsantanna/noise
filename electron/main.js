@@ -6,6 +6,7 @@ const MARGIN = 24
 // mesma proporção nos três: o orbe ocupa a mesma fatia da janela em
 // qualquer tamanho
 const SIZES = {
+  mini:   { label: 'Mini',   width: 160, height: 190 },
   small:  { label: 'Small',  width: 200, height: 238 },
   medium: { label: 'Medium', width: 260, height: 309 },
   large:  { label: 'Large',  width: 320, height: 380 },
@@ -17,7 +18,14 @@ let tray = null
 
 // espelho do que o renderer está mostrando, só para o menu do tray refletir
 // o estado real dos botões
-const ui = { listening: false, pinned: true, ghost: false, size: DEFAULT_SIZE }
+const ui = {
+  listening: false,
+  pinned: true,
+  ghost: false,
+  spectrum: true,
+  mesh: true,
+  size: DEFAULT_SIZE,
+}
 
 /** Canto inferior direito do monitor onde o cursor está. */
 function cornerPosition() {
@@ -48,6 +56,27 @@ function applySize(name) {
   const bottom = b.y + b.height
 
   win.setBounds({ x: right - width, y: bottom - height, width, height })
+}
+
+/**
+ * Altura sob medida, para quando o orbe é desligado e sobra só a tira.
+ *
+ * Quem mede é o renderer: a moldura encolhe por media query, então a
+ * altura do conteúdo depende da largura de um jeito que só o CSS sabe.
+ * Zero devolve a janela à altura cheia do tamanho escolhido.
+ *
+ * Ancorado embaixo, como a troca de tamanho — a tira fica onde a base do
+ * orbe estava, em vez de saltar para o topo.
+ */
+function applyHeight(px) {
+  if (!win) return
+  const target = px > 0
+    ? Math.max(40, Math.round(px))
+    : SIZES[ui.size].height
+
+  const b = win.getBounds()
+  if (b.height === target) return
+  win.setBounds({ x: b.x, y: b.y + b.height - target, width: b.width, height: target })
 }
 
 function createWindow() {
@@ -146,6 +175,18 @@ function trayMenu() {
       checked: ui.ghost,
       click: () => command('toggle-ghost'),
     },
+    {
+      label: 'Spectrum',
+      type: 'checkbox',
+      checked: ui.spectrum,
+      click: () => command('toggle-spectrum'),
+    },
+    {
+      label: 'Mesh',
+      type: 'checkbox',
+      checked: ui.mesh,
+      click: () => command('toggle-mesh'),
+    },
     { type: 'separator' },
     {
       label: 'Size',
@@ -211,6 +252,8 @@ ipcMain.on('ui:state', (_e, state) => {
   Object.assign(ui, state)
   refreshTray()
 })
+
+ipcMain.on('ui:height', (_e, px) => applyHeight(px))
 
 // ---- lifecycle ----
 

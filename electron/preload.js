@@ -15,4 +15,7 @@ contextBridge.exposeInMainWorld('ruido', {
 
   /** Mantém as marcações do menu do tray em sincronia com os botões. */
   reportState: (state) => ipcRenderer.send('ui:state', state),
+
+  /** Altura medida do conteúdo; 0 devolve a altura cheia do tamanho. */
+  setHeight: (px) => ipcRenderer.send('ui:height', px),
 })

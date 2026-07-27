@@ -4,12 +4,19 @@ import Spectrum from './components/Spectrum'
 import useAnalyser from './audio/useAnalyser'
 import css from './styles'
 
+// Fora do Electron não existe tray. Os comandos passam a chegar por evento,
+// o que mantém o app dirigível — e verificável — num navegador comum.
 const bridge = window.ruido ?? {
   setClickThrough: async () => false,
   setAlwaysOnTop: async () => false,
   hide: async () => {},
-  onCommand: () => () => {},
   reportState: () => {},
+  setHeight: () => {},
+  onCommand: (fn) => {
+    const handler = (e) => fn(e.detail)
+    window.addEventListener('ruido:command', handler)
+    return () => window.removeEventListener('ruido:command', handler)
+  },
 }
 
 export default function App() {
@@ -21,6 +28,8 @@ export default function App() {
 
   const [pinned, setPinned] = useState(true)
   const [ghost, setGhost] = useState(false)
+  const [spectrum, setSpectrum] = useState(true)
+  const [mesh, setMesh] = useState(true)
   const [dropping, setDropping] = useState(false)
   const [peak, setPeak] = useState(0)
   const dragDepth = useRef(0)
@@ -49,12 +58,66 @@ export default function App() {
     else if (name === 'stop') stop()
     else if (name === 'toggle-pin') togglePin()
     else if (name === 'toggle-ghost') toggleGhost()
+    else if (name === 'toggle-spectrum') setSpectrum((on) => !on)
+    else if (name === 'toggle-mesh') setMesh((on) => !on)
   }), [captureSystem, stop, togglePin, toggleGhost])
 
-  // o tray marca Pin e Ghost a partir daqui
+  // o tray marca Pin, Ghost, Spectrum e Mesh a partir daqui
   useEffect(() => {
-    bridge.reportState({ listening: Boolean(source), pinned, ghost })
-  }, [source, pinned, ghost])
+    bridge.reportState({ listening: Boolean(source), pinned, ghost, spectrum, mesh })
+  }, [source, pinned, ghost, spectrum, mesh])
+
+  /**
+   * Quem lê o áudio a cada quadro é o loop do orbe. Sem ele montado
+   * ninguém chama sample(), as faixas param de ser preenchidas e a tira —
+   * justamente o que deveria sobrar — congela, junto com a leitura de Hz.
+   * Então o loop passa para cá enquanto o orbe está desligado.
+   */
+  useEffect(() => {
+    if (mesh) return
+    let raf = 0
+    const tick = () => {
+      sample()
+      raf = requestAnimationFrame(tick)
+    }
+    tick()
+    return () => cancelAnimationFrame(raf)
+  }, [mesh, sample])
+
+  /**
+   * Sem o orbe, a janela encolhe para a tira.
+   *
+   * Se ela ficasse do mesmo tamanho sobraria uma área transparente enorme —
+   * invisível, mas ainda região de arrasto, o que dá uma janela que se
+   * pega no vazio. Quem mede é aqui porque a moldura encolhe por media
+   * query: a altura do conteúdo depende da largura de um jeito que só o
+   * CSS sabe.
+   */
+  useEffect(() => {
+    if (mesh) {
+      bridge.setHeight(0)
+      return
+    }
+    let raf = 0
+    let ultima = -1
+    const medir = () => {
+      const alto = ['.readout', '.spectrum', '.controls']
+        .map((sel) => document.querySelector(sel))
+        .reduce((soma, el) => soma + (el ? el.offsetHeight : 0), 0)
+      // só reenvia se mudou: o resize da própria janela dispara este
+      // caminho de novo, e reenviar o mesmo valor seria um vaivém
+      if (alto > 0 && alto !== ultima) {
+        ultima = alto
+        bridge.setHeight(alto)
+      }
+    }
+    raf = requestAnimationFrame(medir)
+    window.addEventListener('resize', medir)
+    return () => {
+      cancelAnimationFrame(raf)
+      window.removeEventListener('resize', medir)
+    }
+  }, [mesh, spectrum])
 
   // arrastar um arquivo para dentro da janela
   const onDragEnter = (e) => { e.preventDefault(); dragDepth.current++; setDropping(true) }
@@ -84,9 +147,9 @@ export default function App() {
         onDragLeave={onDragLeave}
         onDrop={onDrop}
       >
-        <Orb sample={sample} bands={bands} className="orb" />
+        {mesh && <Orb sample={sample} bands={bands} className="orb" />}
 
-        {(idle || error) && (
+        {mesh && (idle || error) && (
           <p className="notice">
             {error
               ? error
@@ -99,7 +162,7 @@ export default function App() {
           <span className="hz">{peak ? `${peak} Hz` : '—'}</span>
         </div>
 
-        <Spectrum bands={bands} className="spectrum" />
+        {spectrum && <Spectrum bands={bands} className="spectrum" />}
 
         <div className="controls">
           {source ? (
