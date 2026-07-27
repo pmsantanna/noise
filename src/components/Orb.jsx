@@ -56,16 +56,13 @@ const VERT = `
 uniform float     uTime;
 uniform sampler2D uBands;
 uniform float     uCells;
-uniform float     uReact;   // quanto a faixa empurra a célula para fora
+uniform float     uReact;   // quanto a faixa empurra a superfície para fora
 uniform float     uBreath;  // deformação de fundo, para não morrer no silêncio
-uniform float     uBlend;   // largura da zona de costura entre células
 
-attribute float aCellA;
-attribute float aCellB;
-attribute float aDepth;
+attribute vec4 aCells;
+attribute vec4 aWeights;
 
 varying float vFacing;
-varying float vDepth;
 varying float vAmp;
 varying vec2  vNdc;
 
@@ -76,14 +73,12 @@ float bandAt(float i) {
 }
 
 void main() {
-  float ampA = bandAt(aCellA);
-  float ampB = bandAt(aCellB);
-
-  // fundo da célula usa só a própria faixa; perto da fronteira, mistura com
-  // a vizinha. É isso que mantém a malha inteira quando duas faixas
-  // adjacentes têm energias muito diferentes.
-  float w   = smoothstep(0.0, uBlend, aDepth);
-  float amp = mix(mix(ampA, ampB, 0.5), ampA, w);
+  // média ponderada das quatro faixas mais próximas: campo contínuo, sem
+  // fronteira de célula para virar vinco na superfície
+  float amp = aWeights.x * bandAt(aCells.x)
+            + aWeights.y * bandAt(aCells.y)
+            + aWeights.z * bandAt(aCells.z)
+            + aWeights.w * bandAt(aCells.w);
 
   // três oitavas de ruído em movimento: ondulação larga, dobras médias e um
   // tremor fino — mantém a superfície fluida mesmo no silêncio
@@ -94,8 +89,7 @@ void main() {
 
   vec3 pos = position + normal * (breath * uBreath + amp * uReact);
 
-  vDepth = aDepth;
-  vAmp   = amp;
+  vAmp = amp;
 
   // Facing calculado aqui, não com gl_FrontFacing no fragment.
   //
@@ -119,27 +113,22 @@ uniform vec3  uBright;
 uniform float uAlpha;
 uniform float uBack;    // quanto do brilho sobra na malha de trás
 uniform float uPower;
-uniform float uSeam;    // espessura do brilho na fronteira
 
 varying float vFacing;
-varying float vDepth;
 varying float vAmp;
 varying vec2  vNdc;
 
 void main() {
-  // abs() porque o silhueta é onde a normal fica perpendicular à visão,
+  // abs() porque a silhueta é onde a normal fica perpendicular à visão,
   // dos dois lados do orbe
   float fres = pow(1.0 - abs(vFacing), uPower);
-
-  // 1 na fronteira da célula, 0 no miolo
-  float seam = 1.0 - smoothstep(0.0, uSeam, vDepth);
 
   // gradiente diagonal fixo na tela: ciano no alto à esquerda, violeta
   // embaixo à direita — não gira junto com o orbe, como na referência
   float g = clamp(0.5 + vNdc.y * 0.52 - vNdc.x * 0.18, 0.0, 1.0);
   vec3 tint = mix(uDeep, uBright, g);
 
-  float glow = 0.34 + fres * 0.66 + vAmp * 1.1 + seam * 0.12;
+  float glow = 0.34 + fres * 0.66 + vAmp * 1.1;
 
   // a malha de trás aparece mais tênue, dando profundidade ao volume.
   // a transição é suave na silhueta, senão a borda do orbe ganha um degrau
@@ -181,8 +170,6 @@ export default function Orb({ sample, bands, className }) {
       uCells:  { value: bands.count },
       uReact:  { value: 0.34 },
       uBreath: { value: reduced ? 0.06 : 0.22 },
-      uBlend:  { value: 0.40 },
-      uSeam:   { value: 0.14 },
       uDeep:   { value: new THREE.Color(0x9d5cf0) },  // violeta — baixo-direita
       uBright: { value: new THREE.Color(0x84dff2) },  // ciano — alto-esquerda
       // uAlpha subiu de 0.62: a malha de trás não soma mais brilho por cima

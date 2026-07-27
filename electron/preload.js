@@ -5,4 +5,14 @@ contextBridge.exposeInMainWorld('ruido', {
   setAlwaysOnTop: (v) => ipcRenderer.invoke('window:set-always-on-top', v),
   hide: () => ipcRenderer.invoke('window:hide'),
   platform: () => ipcRenderer.invoke('platform'),
+
+  /** Ações disparadas pelo menu do tray. Devolve o cancelamento. */
+  onCommand: (fn) => {
+    const handler = (_e, name) => fn(name)
+    ipcRenderer.on('tray:command', handler)
+    return () => ipcRenderer.removeListener('tray:command', handler)
+  },
+
+  /** Mantém as marcações do menu do tray em sincronia com os botões. */
+  reportState: (state) => ipcRenderer.send('ui:state', state),
 })

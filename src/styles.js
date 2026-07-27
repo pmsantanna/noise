@@ -22,9 +22,11 @@ body {
   cursor: default;
 }
 
-/* a janela inteira arrasta; controles reabilitam o clique */
+/* O arrasto fica nas áreas de cima, não no shell inteiro.
+   Região de arrasto no Electron não recebe evento de mouse nenhum: se o
+   shell inteiro arrasta, :hover nunca dispara dentro dele e qualquer
+   controle que dependa de hover fica inalcançável. */
 .shell {
-  -webkit-app-region: drag;
   position: relative;
   height: 100%;
   display: flex;
@@ -35,11 +37,12 @@ body {
 }
 .shell.dropping { box-shadow: inset 0 0 0 1px rgba(220, 230, 234, 0.4); }
 
-.orb { flex: 1; min-height: 0; }
+.orb { flex: 1; min-height: 0; -webkit-app-region: drag; }
 .orb canvas { display: block; }
 
 /* leitura */
 .readout {
+  -webkit-app-region: drag;
   display: flex;
   justify-content: space-between;
   align-items: baseline;
@@ -58,23 +61,22 @@ body {
 }
 .readout .hz { flex-shrink: 0; font-variant-numeric: tabular-nums; }
 
-.spectrum { height: 34px; width: 100%; padding: 0 16px; }
+.spectrum { height: 34px; width: 100%; padding: 0 16px; -webkit-app-region: drag; }
 
-/* controles: só existem quando o ponteiro está por perto */
+/* controles: sempre presentes, discretos até o ponteiro chegar */
 .controls {
+  -webkit-app-region: no-drag;
   display: flex;
   gap: 4px;
   padding: 10px 12px 12px;
   border-top: 1px solid var(--hairline);
-  opacity: 0;
-  transform: translateY(4px);
-  transition: opacity 0.22s ease, transform 0.22s ease;
+  opacity: 0.55;
+  transition: opacity 0.22s ease;
 }
-.shell:hover .controls,
-.shell:focus-within .controls { opacity: 1; transform: none; }
+.controls:hover,
+.shell:focus-within .controls { opacity: 1; }
 
 .btn {
-  -webkit-app-region: no-drag;
   flex: 1;
   appearance: none;
   background: transparent;
@@ -106,6 +108,7 @@ body {
   text-transform: uppercase;
   color: var(--ash);
   pointer-events: none;
+  -webkit-app-region: drag;
 }
 .notice em { font-style: normal; color: var(--mercury); }
 

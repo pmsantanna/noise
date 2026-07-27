@@ -8,6 +8,10 @@ const MARGIN = 24
 let win = null
 let tray = null
 
+// espelho do que o renderer está mostrando, só para o menu do tray refletir
+// o estado real dos botões
+const ui = { listening: false, pinned: true, ghost: false }
+
 /** Canto inferior direito do monitor onde o cursor está. */
 function cornerPosition() {
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
@@ -81,32 +85,63 @@ function installDisplayMediaHandler() {
   )
 }
 
+/** Manda o renderer executar a ação; ele continua sendo a fonte da verdade. */
+function command(name) {
+  if (!win) return
+  win.show()
+  win.webContents.send('tray:command', name)
+}
+
+/**
+ * O menu carrega as mesmas ações da barra de botões.
+ *
+ * Isso não é conveniência: com o Ghost ligado a janela ignora o mouse, e o
+ * tray vira o único jeito de desligar.
+ */
+function trayMenu() {
+  return Menu.buildFromTemplate([
+    {
+      label: ui.listening ? 'Stop' : 'Listen to system audio',
+      click: () => command(ui.listening ? 'stop' : 'listen'),
+    },
+    { type: 'separator' },
+    {
+      label: 'Pin',
+      type: 'checkbox',
+      checked: ui.pinned,
+      click: () => command('toggle-pin'),
+    },
+    {
+      label: 'Ghost',
+      type: 'checkbox',
+      checked: ui.ghost,
+      click: () => command('toggle-ghost'),
+    },
+    { type: 'separator' },
+    { label: 'Show', click: () => { win ? win.show() : createWindow() } },
+    { label: 'Hide', click: () => win && win.hide() },
+    {
+      label: 'Reset position',
+      click: () => {
+        if (!win) return
+        const { x, y } = cornerPosition()
+        win.setPosition(x, y)
+      },
+    },
+    { type: 'separator' },
+    { label: 'Quit', click: () => app.quit() },
+  ])
+}
+
+function refreshTray() {
+  if (tray) tray.setContextMenu(trayMenu())
+}
+
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, 'tray.png'))
   tray = new Tray(icon)
   tray.setToolTip('Ruido')
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      {
-        label: 'Show',
-        click: () => { win ? win.show() : createWindow() },
-      },
-      {
-        label: 'Hide',
-        click: () => win && win.hide(),
-      },
-      {
-        label: 'Reset position',
-        click: () => {
-          if (!win) return
-          const { x, y } = cornerPosition()
-          win.setPosition(x, y)
-        },
-      },
-      { type: 'separator' },
-      { label: 'Quit', click: () => app.quit() },
-    ])
-  )
+  refreshTray()
   tray.on('click', () => {
     if (!win) return createWindow()
     win.isVisible() ? win.hide() : win.show()
@@ -131,6 +166,12 @@ ipcMain.handle('window:set-always-on-top', (_e, enabled) => {
 ipcMain.handle('window:hide', () => { win && win.hide() })
 
 ipcMain.handle('platform', () => process.platform)
+
+// o renderer avisa o que mudou; o menu do tray reflete
+ipcMain.on('ui:state', (_e, state) => {
+  Object.assign(ui, state)
+  refreshTray()
+})
 
 // ---- lifecycle ----
 

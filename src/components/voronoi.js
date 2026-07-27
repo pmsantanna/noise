@@ -24,57 +24,85 @@ export function fibonacciSeeds(n) {
   return pts
 }
 
+const K = 4   // quantas faixas cada vértice mistura
+
 /**
- * Para cada vértice: qual célula ele pertence, qual é a vizinha mais
- * próxima, e o quão fundo ele está dentro da própria célula.
+ * Para cada vértice: as K faixas mais próximas e o peso de cada uma.
  *
- * Guardar as duas células permite interpolar o deslocamento perto da
- * fronteira. Sem isso, células vizinhas com amplitudes diferentes
- * rasgariam a malha.
+ * Uma partição dura em células deixa marca. Onde duas células vizinhas
+ * carregam energias diferentes, a superfície ganha uma dobra, e o conjunto
+ * dessas dobras desenha a malha de contornos que lê como espuma ou ondas
+ * sobre o orbe. Misturar só as duas células mais próximas suaviza a
+ * fronteira entre elas, mas não os pontos onde três se encontram — e são
+ * justamente esses vértices que amarram os contornos numa rede.
  *
- * Roda uma vez, na montagem — a geometria não muda de lugar no espaço
- * das células, só se desloca ao longo das normais.
+ * Aqui o valor de cada vértice é a média ponderada das K faixas mais
+ * próximas, com peso
+ *
+ *     w = (1 - d / dK+1)²
+ *
+ * onde d é a distância angular até a semente e dK+1 a distância até a
+ * primeira semente de fora do conjunto. O peso da K-ésima chega a zero
+ * exatamente quando ela empata com a K+1-ésima, que é o instante em que as
+ * duas trocam de lugar — então o campo atravessa a troca sem degrau. Sem
+ * fronteiras, sem dobras, sem contornos.
+ *
+ * Roda uma vez, na montagem.
  */
 export function assignCells(geometry, seeds) {
   const pos = geometry.attributes.position
   const n = pos.count
 
-  const cellA = new Float32Array(n)
-  const cellB = new Float32Array(n)
-  const depth = new Float32Array(n)
+  const cells = new Float32Array(n * 4)
+  const weights = new Float32Array(n * 4)
 
   const v = new THREE.Vector3()
-  let maxDepth = 0
+
+  // K+1 mais próximas, em ordem decrescente de produto escalar
+  const dots = new Float64Array(K + 1)
+  const idx = new Int32Array(K + 1)
 
   for (let i = 0; i < n; i++) {
     v.fromBufferAttribute(pos, i).normalize()
 
-    // produto escalar maior = mais perto, em distância angular
-    let best = -2, second = -2
-    let iBest = 0, iSecond = 0
+    dots.fill(-2)
+    idx.fill(0)
 
     for (let s = 0; s < seeds.length; s++) {
       const d = v.dot(seeds[s])
-      if (d > best) {
-        second = best; iSecond = iBest
-        best = d; iBest = s
-      } else if (d > second) {
-        second = d; iSecond = s
+      if (d <= dots[K]) continue
+      let j = K
+      while (j > 0 && dots[j - 1] < d) {
+        dots[j] = dots[j - 1]
+        idx[j] = idx[j - 1]
+        j--
       }
+      dots[j] = d
+      idx[j] = s
     }
 
-    cellA[i] = iBest
-    cellB[i] = iSecond
-    depth[i] = best - second        // ~0 na fronteira, máximo no centro
-    if (depth[i] > maxDepth) maxDepth = depth[i]
+    // produto escalar vira ângulo: o peso precisa cair com a distância real
+    const cut = Math.acos(Math.min(1, Math.max(-1, dots[K])))
+    let sum = 0
+
+    for (let k = 0; k < K; k++) {
+      const ang = Math.acos(Math.min(1, Math.max(-1, dots[k])))
+      const t = cut > 0 ? Math.max(0, 1 - ang / cut) : 1
+      const w = t * t
+      cells[i * 4 + k] = idx[k]
+      weights[i * 4 + k] = w
+      sum += w
+    }
+
+    // normaliza: o deslocamento é média, não soma — senão vértices com mais
+    // vizinhas próximas inchariam sozinhos
+    const inv = sum > 0 ? 1 / sum : 0
+    for (let k = 0; k < K; k++) weights[i * 4 + k] *= inv
+    if (sum === 0) weights[i * 4] = 1
   }
 
-  const inv = maxDepth > 0 ? 1 / maxDepth : 1
-  for (let i = 0; i < n; i++) depth[i] *= inv
-
-  geometry.setAttribute('aCellA', new THREE.BufferAttribute(cellA, 1))
-  geometry.setAttribute('aCellB', new THREE.BufferAttribute(cellB, 1))
-  geometry.setAttribute('aDepth', new THREE.BufferAttribute(depth, 1))
+  geometry.setAttribute('aCells', new THREE.BufferAttribute(cells, 4))
+  geometry.setAttribute('aWeights', new THREE.BufferAttribute(weights, 4))
 }
 
 /**

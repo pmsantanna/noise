@@ -12,7 +12,7 @@ The sphere is cut into 64 Voronoi cells. Each cell is tuned to one frequency ban
 
 The cells are seeded on a Fibonacci spiral, then **sorted by latitude**: the band a cell listens to is its height on the sphere. Bass at the south pole, treble at the north. Put on a kick drum and the bottom swells; bring in cymbals and the crown breaks up. The two ends move independently, which is the whole point — a single global amplitude can't show you that.
 
-Cell borders glow. Because neighbouring cells carry neighbouring bands, the seams read as contour lines across the spectrum rather than as decoration.
+The cells organise the response, but they are never drawn. There are no borders and no seams on the surface — see below.
 
 The strip below the orb draws the same 64 bands. Bar 40 and cell 40 are the same number in the same frame — nothing is recomputed between them.
 
@@ -26,11 +26,21 @@ The strip below the orb draws the same 64 bands. Bar 40 and cell 40 are the same
 
 ---
 
-## How the cells stay watertight
+## Why the surface has no seams
 
-Each vertex stores its own cell, its nearest neighbouring cell, and how deep inside its own cell it sits. Near a border, displacement blends between the two bands; in the middle of a cell it uses only its own.
+A hard partition leaves a mark. Where two neighbouring cells carry different energies, the surface creases along their shared edge, and the full set of those creases draws a net of contour lines that reads as foam or waves across the orb.
 
-Without that blend, two adjacent cells carrying very different energies would displace their shared edge to two different places and tear the mesh open. All of it is computed once at mount — the cells never move in cell-space, they only travel along their normals.
+Blending the two nearest cells softens the edge between them, but not the points where three cells meet — and those vertices are exactly what ties the creases together into a network.
+
+So each vertex takes a weighted average of its **four** nearest bands, with
+
+```
+w = (1 - d / d₅)²
+```
+
+where `d` is the angular distance to that seed and `d₅` the distance to the first seed outside the set. The fourth weight reaches zero precisely when it ties with the fifth, which is the moment the two swap places — so the field crosses the swap without a step. No borders, no creases, no contours, and the mesh stays watertight for free.
+
+All of it is computed once at mount — the cells never move in cell-space, they only travel along their normals.
 
 Band amplitudes reach the GPU as a 64×1 data texture, sampled in the vertex shader. A uniform array would have been simpler to read but dynamic indexing into one depends on the GLSL version; a texture works everywhere.
 
@@ -54,15 +64,15 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 
 | Uniform | Default | What it changes |
 |---|---|---|
-| `uReact` | `0.34` | How hard a loud band pushes its cell out |
-| `uBlend` | `0.40` | Width of the seam where two bands cross-fade. Lower is crisper and more faceted; higher is smoother |
-| `uSeam` | `0.14` | Thickness of the glowing cell border |
+| `uReact` | `0.34` | How hard a loud band pushes the surface out |
 | `uBreath` | `0.22` | Background noise deformation, so it stays alive in silence |
 | `uAlpha` | `0.82` | Overall opacity of the mesh |
 | `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |
 | `uDeep` / `uBright` | indigo / cyan | Ends of the spectrum gradient |
 
 `BAND_COUNT` in `src/audio/bands.js` sets both the cell count and the bar count. 64 reads well at this size; past ~128 the cells get too small to tell apart in a 320 px window.
+
+`K` in `src/components/voronoi.js` is how many bands each vertex averages. Lower is more faceted and more literal about the spectrum; higher is smoother and vaguer. Below 3 the creases start coming back.
 
 ---
 
@@ -83,7 +93,11 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 | **Ghost** | Let clicks pass through to whatever is underneath. Turn it back off from the tray icon — once ghosted, the window can't be clicked |
 | **Hide** | Send it to the tray. Click the tray icon to bring it back |
 
+**Every one of those is in the tray menu too**, checkboxes included, and the two stay in sync. That is not only convenience: Ghost makes the window ignore the mouse, so the tray is the only way back out of it.
+
 The tray menu also has *Reset position*, which snaps the window back to the bottom-right corner of whichever monitor your cursor is on.
+
+Drag the window by the orb, the readout, or the spectrum strip. The button row is deliberately not a drag region — an Electron drag region receives no mouse events at all, so anything inside one can never be hovered or clicked.
 
 ---
 

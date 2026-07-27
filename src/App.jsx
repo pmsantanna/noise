@@ -8,6 +8,8 @@ const bridge = window.ruido ?? {
   setClickThrough: async () => false,
   setAlwaysOnTop: async () => false,
   hide: async () => {},
+  onCommand: () => () => {},
+  reportState: () => {},
 }
 
 export default function App() {
@@ -40,6 +42,19 @@ export default function App() {
     setGhost(next)
     await bridge.setClickThrough(next)
   }, [ghost])
+
+  // as mesmas ações, vindas do menu do tray
+  useEffect(() => bridge.onCommand((name) => {
+    if (name === 'listen') captureSystem()
+    else if (name === 'stop') stop()
+    else if (name === 'toggle-pin') togglePin()
+    else if (name === 'toggle-ghost') toggleGhost()
+  }), [captureSystem, stop, togglePin, toggleGhost])
+
+  // o tray marca Pin e Ghost a partir daqui
+  useEffect(() => {
+    bridge.reportState({ listening: Boolean(source), pinned, ghost })
+  }, [source, pinned, ghost])
 
   // arrastar um arquivo para dentro da janela
   const onDragEnter = (e) => { e.preventDefault(); dragDepth.current++; setDropping(true) }
