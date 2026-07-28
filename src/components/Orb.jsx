@@ -179,7 +179,15 @@ void main() {
  * subdivisão der.
  * ------------------------------------------------------------------- */
 
-const HEX_VERT = `
+/* O vertex do Hexcore é um corpo só, parametrizado.
+ *
+ * A casca e os espinhos usam a mesma malha e o mesmo recorte de furo no
+ * fragment; com dois vertex separados, qualquer ajuste que divergisse
+ * entre eles faria a tampa não encaixar mais no furo de onde saiu. O
+ * trecho `lift` é o único ponto de diferença: vazio na casca,
+ * deslocamento para fora nos espinhos.
+ */
+const hexVert = (lift) => `
 uniform float     uTime;
 uniform sampler2D uBands;
 uniform float     uCells;
@@ -187,6 +195,9 @@ uniform float     uReact;
 uniform float     uPeak;
 uniform float     uBreath;
 uniform float     uLive;
+uniform float     uPulse;
+uniform float     uSpike;
+uniform vec3      uSeed;
 
 attribute vec4  aCells;
 attribute vec4  aCellsB;
@@ -202,7 +213,9 @@ varying float vBand;     // campo suave das seis faixas — sombreamento
 varying float vCellBand; // faixa dura da célula — só o tamanho do furo
 varying float vHoleScale;// tamanho próprio do furo desta célula
 varying float vRoom;     // até onde esta célula pode abrir sem romper
-varying float vPhase;    // orientação própria dos lóbulos
+varying float vPhase;    // sorteio da célula, em radianos
+varying float vPetal;    // eixo do furo, apontando para o miolo do cacho
+varying float vGroup;    // regime local: 0 = furos miúdos, 1 = furões
 varying vec3  vNrm;
 varying vec3  vView;
 
@@ -257,20 +270,125 @@ void main() {
    * regularidade dentro do grupo. Só ruído daria manchas suaves demais;
    * só sorteio, sal e pimenta.
    *
+   * O uSeed desloca o ruído e o sorteio a cada montagem: o desenho dos
+   * cachos sai diferente em cada sessão, em vez de ser sempre o mesmo
+   * mapa congelado no hash.
+   *
    * Calculado aqui e não no fragment porque aCenter é constante no
    * triângulo: o valor atravessa a interpolação intacto e sai de graça,
    * em vez de custar um ruído por pixel.
    */
   vec3  c = normalize(aCenter);
-  float sorteio = fract(sin(dot(c, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-  float agrupa  = snoise(c * 1.35);
+  float sorteio = fract(sin(dot(c + uSeed, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+  float agrupa  = snoise(c * 1.35 + uSeed);
 
-  vHoleScale = 0.55 + 0.40 * smoothstep(-0.7, 0.7, agrupa) + 0.16 * sorteio;
+  /* O regime vai para uma varying própria porque o fragment precisa dele
+   * duas vezes: no alongamento da pétala e na densidade de satélites. A
+   * rampa é mais curta que antes de propósito — o smoothstep largo diluía
+   * os grupos numa transição contínua e os furões nunca liam como região,
+   * só como células avulsas um pouco maiores. */
+  vGroup     = smoothstep(-0.35, 0.45, agrupa);
+  vHoleScale = 0.42 + 0.58 * vGroup + 0.18 * sorteio;
   vPhase     = sorteio * 6.2831853;
+
+  /* Eixo da pétala: o gradiente do próprio agrupamento, projetado no
+   * plano tangente. Apontando cada furo para onde o regime cresce, os
+   * furos de um mesmo cacho convergem para o miolo dele — é o que arma as
+   * rosetas da referência sem precisar de uma lista de flores. A base
+   * tangente é a mesma que o fragment reconstrói, senão o ângulo passado
+   * aqui não significa nada lá. */
+  vec3 cima = abs(c.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 e1g = normalize(cross(cima, c));
+  vec3 e2g = cross(c, e1g);
+  float ga = snoise(normalize(c + e1g * 0.15) * 1.35 + uSeed) - agrupa;
+  float gb = snoise(normalize(c + e2g * 0.15) * 1.35 + uSeed) - agrupa;
+  vPetal = atan(gb, ga);
+
+  ${lift}
 
   vec4 mv = modelViewMatrix * vec4(pos, 1.0);
   vView = -mv.xyz;
   gl_Position = projectionMatrix * mv;
+}
+`
+
+const HEX_VERT = hexVert('')
+
+/* Espinho: a tampa sobe pelo eixo da própria célula, mais no centro do
+ * que na beirada — o disco vira cone e a ponta atravessa a silhueta. O
+ * deslocamento é pelo eixo c, não pela normal do vértice, para o pedaço
+ * subir inteiro na direção do furo de onde saiu, como se tivesse acabado
+ * de ser arrancado dele. O piso de 0.10 mantém a tampa descolada da casca
+ * mesmo na base do cone: é a fresta que deixa a luz do núcleo contornar o
+ * espinho. */
+const SPIKE_VERT = hexVert(`
+  float angC = acos(clamp(dot(n, c), -1.0, 1.0));
+  float cone = 1.0 - smoothstep(0.0, max(aRoom, 0.06), angC);
+  float subir = uSpike * (0.45 + 0.55 * sorteio)
+              * (0.40 + 0.60 * uLive + uPulse * 0.7);
+  pos += c * subir * (0.10 + 0.90 * cone * cone);
+`)
+
+/* O recorte do furo, compartilhado.
+ *
+ * A casca descarta o que está dentro do furo; o espinho descarta o que
+ * está fora. Os dois lados do boolean precisam medir exatamente o mesmo
+ * furo, então a conta mora num chunk só, incluído nos dois fragments
+ * depois das declarações de varyings — qualquer cópia divergiria no
+ * primeiro ajuste e a tampa deixaria de encaixar no furo.
+ */
+const CARVE = `
+/* A base tangente vira de repente perto dos polos, mas cada furo é
+ * independente: virar só gira os lóbulos daquele furo, não deixa costura
+ * como deixaria num campo contínuo. */
+void baseTangente(vec3 c, out vec3 e1, out vec3 e2) {
+  vec3 cima = abs(c.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  e1 = normalize(cross(cima, c));
+  e2 = cross(c, e1);
+}
+
+float furoPrincipal(vec3 d, vec3 c, vec3 e1, vec3 e2, out float raio) {
+  // ângulo até o centro da célula, por pixel: é o que dá a borda redonda
+  float ang = acos(clamp(dot(d, c), -1.0, 1.0));
+
+  vec3  t  = d - c * dot(d, c);
+  float phi = atan(dot(t, e2), dot(t, e1));
+
+  /* Deformação do furo.
+   *
+   * A pétala é o harmônico de 2 alinhado com vPetal: sempre convexa,
+   * sempre redonda, mas esticada na direção do miolo do cacho. A
+   * amplitude cresce com o regime — nos furões a elipse chega perto de
+   * 3:1 e lê como pétala; nos miúdos ela quase some e o furo fica
+   * redondo, como os pontinhos da referência. O harmônico de 2 na fase
+   * sorteada e o traço de 3 continuam só para tirar a perfeição sem
+   * impor forma.
+   */
+  float lobo = 1.0
+    + (0.09 + 0.30 * vGroup) * cos(2.0 * (phi - vPetal))
+    + 0.060 * cos(2.0 * (phi - vPhase))
+    + 0.028 * sin(3.0 * phi + vPhase * 1.7);
+
+  // cada faixa abre o seu próprio furo, sobre o tamanho sorteado da célula
+  raio = (uHole * (0.30 + 0.70 * uLive) + vCellBand * uHoleAmp) * vHoleScale * lobo;
+
+  /* Piso e teto no raio.
+   *
+   * O piso porque os lóbulos são multiplicativos: num furo pequeno o
+   * harmônico pesa mais que o próprio raio e a forma degenera — deixa de
+   * ser um círculo deformado e vira um respingo. Ele acompanha uLive para
+   * o silêncio continuar fechando a casca.
+   *
+   * O teto é vRoom, calculado por célula: metade da distância até a
+   * vizinha mais próxima, menos a margem da trave. Um teto único para
+   * todas rompia a malha, porque a espiral de Fibonacci não espaça as
+   * sementes uniformemente e os pares mais apertados se encontravam.
+   */
+  float piso = uHoleMin * (0.45 + 0.55 * uLive);
+  raio = clamp(raio, piso, vRoom);
+
+  // distância com sinal até a borda do furo: negativo é dentro
+  return ang - raio;
 }
 `
 
@@ -289,68 +407,30 @@ varying float vCellBand;
 varying float vHoleScale;
 varying float vRoom;
 varying float vPhase;
+varying float vPetal;
+varying float vGroup;
 varying vec3  vNrm;
 varying vec3  vView;
+
+${CARVE}
 
 void main() {
   vec3 c = normalize(vCenter);
   vec3 d = normalize(vDir);
 
-  // ângulo até o centro da célula, por pixel: é o que dá a borda redonda
-  float ang = acos(clamp(dot(d, c), -1.0, 1.0));
+  vec3 e1, e2;
+  baseTangente(c, e1, e2);
 
-  /* Ângulo em volta do centro da célula, para deformar o furo.
-   *
-   * A base tangente vira de repente perto dos polos, mas cada furo é
-   * independente: virar só gira os lóbulos daquele furo, não deixa
-   * costura como deixaria num campo contínuo.
-   */
-  vec3  cima = abs(c.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-  vec3  e1 = normalize(cross(cima, c));
-  vec3  e2 = cross(c, e1);
-  vec3  t  = d - c * dot(d, c);
-  float phi = atan(dot(t, e2), dot(t, e1));
-
-  /* Deformação do furo.
-   *
-   * Praticamente só o harmônico de 2, que é uma elipse: sempre convexa,
-   * sempre redonda. Os de 3 e 5 é que davam as formas quadriculares — um
-   * harmônico de ordem k desenha um polígono arredondado de k lados, e em
-   * amplitude alta o polígono aparece antes do círculo. Ficam só como um
-   * traço, para tirar a perfeição sem impor forma.
-   */
-  float lobo = 1.0
-    + 0.115 * cos(2.0 * (phi - vPhase))
-    + 0.028 * sin(3.0 * phi + vPhase * 1.7);
-
-  // cada faixa abre o seu próprio furo, sobre o tamanho sorteado da célula
-  float raio = (uHole * (0.30 + 0.70 * uLive) + vCellBand * uHoleAmp) * vHoleScale * lobo;
-
-  /* Piso e teto no raio.
-   *
-   * O piso porque os lóbulos são multiplicativos: num furo pequeno o
-   * harmônico pesa mais que o próprio raio e a forma degenera — deixa de
-   * ser um círculo deformado e vira um respingo. Ele acompanha uLive para
-   * o silêncio continuar fechando a casca.
-   *
-   * O teto é vRoom, calculado por célula: metade da distância até a
-   * vizinha mais próxima, menos a margem da trave. Um teto único para
-   * todas rompia a malha, porque a espiral de Fibonacci não espaça as
-   * sementes uniformemente e os pares mais apertados se encontravam.
-   */
-  float piso = uHoleMin * (0.45 + 0.55 * uLive);
-  raio = clamp(raio, piso, vRoom);
-
-  // distância com sinal até a borda do furo: negativo é dentro
-  float sinal = ang - raio;
+  float raio;
+  float sinal = furoPrincipal(d, c, e1, e2, raio);
 
   /* Satélites.
    *
    * Um furo por célula distribui buracos regularmente demais. Na
    * referência os furos vêm em cachos: um grande com miúdos em volta. Cada
-   * célula abre até dois furos menores, deslocados do centro, e quantos
-   * ela abre sai do seu próprio sorteio — então há regiões cheias de
-   * miúdos e regiões só com o furo grande.
+   * célula abre furos menores, deslocados do centro, e quantos ela abre
+   * sai do seu próprio sorteio — então há regiões cheias de miúdos e
+   * regiões só com o furo grande.
    *
    * O deslocamento somado ao raio fica dentro do raio da célula, senão o
    * satélite invade a vizinha e come a trave entre as duas.
@@ -374,6 +454,16 @@ void main() {
     float psi = vPhase * 2.1 + 2.35;
     vec3 s2 = normalize(c * cos(dist) + (e1 * cos(psi) + e2 * sin(psi)) * sin(dist));
     sinal = min(sinal, acos(clamp(dot(d, s2), -1.0, 1.0)) - raioSat * 0.82);
+  }
+
+  /* O terceiro miúdo só existe no regime de furos pequenos. É o que
+   * separa visivelmente os dois mundos: o cacho de miúdos fica denso de
+   * verdade, enquanto a região de furões segue com o furo grande soberano
+   * e no máximo um vizinho. */
+  if (cabe && vGroup < 0.40 && vPhase > 2.1) {
+    float psi = vPhase * 3.3 + 4.1;
+    vec3 s3 = normalize(c * cos(dist) + (e1 * cos(psi) + e2 * sin(psi)) * sin(dist));
+    sinal = min(sinal, acos(clamp(dot(d, s3), -1.0, 1.0)) - raioSat * 0.66);
   }
 
   if (sinal < 0.0) discard;
@@ -405,6 +495,84 @@ void main() {
   // clara que a trave — é isso que dá o contraste da referência, casca
   // escura com luz atravessando
   if (!gl_FrontFacing) cor += uBright * (0.10 + vBand * 0.30);
+
+  gl_FragColor = vec4(cor, 1.0);
+}
+`
+
+/* Espinhos: o outro lado do boolean.
+ *
+ * A casca descarta o interior do furo; esta passagem descarta todo o
+ * resto e fica só com o pedaço arrancado — a mesma malha, o mesmo recorte,
+ * invertido. Encolhido em relação ao furo e levantado em cone pelo vertex,
+ * o pedaço flutua sobre a abertura de onde saiu: por dentro do disco a luz
+ * do núcleo contorna a tampa, e na silhueta as pontas dão a coroa pontuda
+ * da referência, girando junto com o orbe porque são casca, não aura.
+ */
+const SPIKE_FRAG = `
+uniform vec3  uDeep;
+uniform vec3  uBright;
+uniform float uLive;
+uniform float uHole;
+uniform float uHoleAmp;
+uniform float uHoleMin;
+
+varying vec3  vDir;
+varying vec3  vCenter;
+varying float vBand;
+varying float vCellBand;
+varying float vHoleScale;
+varying float vRoom;
+varying float vPhase;
+varying float vPetal;
+varying float vGroup;
+varying vec3  vNrm;
+varying vec3  vView;
+
+${CARVE}
+
+void main() {
+  /* Só parte das células segura o seu pedaço. Todas segurando, cada furo
+   * ganha um miolo escuro e o conjunto lê como colmeia de olhos; na
+   * referência a maioria das aberturas é vazada, com luz limpa. O corte no
+   * sorteio deixa ~60% dos furos escancarados e concentra os espinhos nos
+   * outros — e como o mesmo sorteio dita a altura no vertex, quem segura
+   * são justamente as tampas que sobem mais. */
+  if (vPhase < 2.6) discard;
+
+  vec3 c = normalize(vCenter);
+  vec3 d = normalize(vDir);
+
+  vec3 e1, e2;
+  baseTangente(c, e1, e2);
+
+  float raio;
+  float sinal = furoPrincipal(d, c, e1, e2, raio);
+
+  /* A tampa é menor que o furo que a pariu. Do mesmo tamanho, ela
+   * taparia a abertura e o núcleo sumiria de novo atrás da casca; o corte
+   * proporcional deixa um anel de luz em volta de cada espinho. O piso
+   * absoluto evita que em furos minúsculos a tampa encolha a menos de um
+   * pixel e vire cintilação. */
+  float corte = max(raio * 0.42, 0.030);
+  if (sinal > -corte) discard;
+
+  vec3  nrm = normalize(vNrm) * (gl_FrontFacing ? 1.0 : -1.0);
+  float fres = pow(1.0 - abs(dot(normalize(vView), nrm)), 2.2);
+
+  // 0 na beirada da tampa, crescendo para o miolo do espinho
+  float borda = -sinal - corte;
+  float rim = 1.0 - smoothstep(0.0, 0.05, borda);
+
+  float luz = max(0.0, dot(nrm, normalize(vec3(0.42, 0.78, 0.55))));
+  vec3  pedra = vec3(0.052, 0.046, 0.062) * (0.30 + luz * 0.95);
+
+  vec3 iris = mix(uDeep, uBright, fres);
+
+  // a beirada acesa contra o furo iluminado é o que desenha o espinho
+  // como recorte, e não como mancha escura sobre o núcleo
+  vec3 cor = pedra
+           + iris * (fres * 0.50 + rim * (0.40 + uLive * 0.35) + vBand * 0.30);
 
   gl_FragColor = vec4(cor, 1.0);
 }
@@ -446,21 +614,36 @@ void main() {
 
   // a borda respira em harmônicos lentos: disco perfeito lê como lente
   // suja, não como energia
-  float franja = 0.055 * sin(a * 3.0 + uTime * 0.35)
-               + 0.035 * sin(a * 5.0 - uTime * 0.23)
-               + 0.020 * sin(a * 9.0 + uTime * 0.51);
+  float franja = 0.045 * sin(a * 3.0 + uTime * 0.35)
+               + 0.030 * sin(a * 5.0 - uTime * 0.23);
+
+  /* As pontas.
+   *
+   * Seno elevado a potência alta é uma agulha: quase zero na volta toda,
+   * salvo um pico estreito por período. Três famílias em frequências que
+   * não dividem uma à outra, cada uma girando no seu passo, para os picos
+   * se encontrarem e se soltarem em vez de formarem uma coroa fixa de
+   * engrenagem. Elas crescem com o som — no silêncio a aura volta a ser
+   * quase só o halo.
+   */
+  float pontas = 0.16 * pow(max(0.0, sin(a * 9.0  + uTime * 0.19)), 6.0)
+               + 0.12 * pow(max(0.0, sin(a * 13.0 - uTime * 0.26 + 1.7)), 8.0)
+               + 0.08 * pow(max(0.0, sin(a * 21.0 + uTime * 0.33 + 0.6)), 10.0);
+  pontas *= 0.50 + 0.50 * uLive + 0.45 * uPulse;
 
   // borda do orbe em coordenada do quadro; o alcance abre com o som
   float borda = 0.66;
   float alcance = 0.30 + 0.16 * uLive + 0.10 * uPulse;
 
-  float f = smoothstep(borda + alcance + franja, borda - 0.10, d);
+  float f = smoothstep(borda + alcance + franja + pontas, borda - 0.10, d);
   f *= f;                       // cai rápido, senão vira névoa chapada
 
   // e some para dentro: quem preenche o miolo é o orbe
   f *= smoothstep(borda - 0.34, borda - 0.02, d);
 
-  float i = uAura * (0.30 + uPulse * 0.75 + uLive * 0.45) * f;
+  // dentro de uma agulha a aura acende mais, senão a ponta estendida fica
+  // com a mesma queda do halo e some antes de ler como raio
+  float i = uAura * (0.34 + uPulse * 0.75 + uLive * 0.45) * f * (1.0 + pontas * 2.2);
   vec3  cor = mix(uBright, uDeep, smoothstep(borda - 0.05, borda + 0.34, d));
 
   gl_FragColor = vec4(cor, i);
@@ -568,6 +751,11 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       uHoleMin: { value: 0.105 },
       uAura:    { value: reduced ? 0.55 : 1.0 },
       uPulse:   { value: 0 },
+      // altura máxima do espinho; com movimento reduzido ele quase não sai
+      // da casca, mas o recorte da tampa continua lá
+      uSpike:   { value: reduced ? 0.10 : 0.20 },
+      // sorteado na montagem: cada sessão ganha o seu mapa de cachos
+      uSeed:    { value: new THREE.Vector3(Math.random() * 7, Math.random() * 7, Math.random() * 7) },
     }
 
     // `side` não faz diferença aqui: em wireframe a malha vira gl.LINES e
@@ -620,6 +808,18 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       depthTest: true,
     })
 
+    // os pedaços arrancados dos furos, levantados em espinho: opacos e com
+    // profundidade, como a casca — o buffer decide sozinho o que aparece
+    // pelos furos e o que a própria casca esconde
+    const spikeMat = new THREE.ShaderMaterial({
+      uniforms: shellU,
+      vertexShader: SPIKE_VERT,
+      fragmentShader: SPIKE_FRAG,
+      side: THREE.DoubleSide,
+      depthWrite: true,
+      depthTest: true,
+    })
+
     const coreMat = new THREE.ShaderMaterial({
       uniforms: shellU,
       vertexShader: CORE_VERT,
@@ -663,12 +863,13 @@ export default function Orb({ sample, bands, theme, skin, className }) {
     let shell = null
     let depthPass = null
     let plates = null
+    let spikes = null
     let detail = 0
 
     const buildGeometry = (next) => {
       detail = next
       if (shell) {
-        group.remove(shell, depthPass, plates)
+        group.remove(shell, depthPass, plates, spikes)
         geo.dispose()
       }
       // detail é subdivisão linear: 20·(detail+1)² triângulos
@@ -678,9 +879,10 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       depthPass = new THREE.Mesh(geo, depthMat)
       shell = new THREE.Mesh(geo, shellMat)
       plates = new THREE.Mesh(geo, hexMat)   // a casca furada, mesma malha
+      spikes = new THREE.Mesh(geo, spikeMat) // e o negativo dela, em espinhos
       depthPass.renderOrder = 0   // profundidade antes das linhas
       shell.renderOrder = 1
-      group.add(depthPass, shell, plates)
+      group.add(depthPass, shell, plates, spikes)
       applySkin()
     }
 
@@ -691,6 +893,7 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       if (shell) shell.visible = !hex
       if (depthPass) depthPass.visible = !hex
       if (plates) plates.visible = hex
+      if (spikes) spikes.visible = hex
       core.visible = hex
       aura.visible = hex
     }
@@ -777,6 +980,7 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       shellMat.dispose()
       depthMat.dispose()
       hexMat.dispose()
+      spikeMat.dispose()
       auraMat.dispose()
       coreMat.dispose()
       renderer.dispose()
