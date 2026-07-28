@@ -197,7 +197,10 @@ attribute vec3  aCenter;
 
 varying vec3  vDir;      // direção do vértice na esfera
 varying vec3  vCenter;   // direção da semente dona
-varying float vBand;     // a faixa daquela célula
+varying float vBand;     // campo suave das seis faixas — sombreamento
+varying float vCellBand; // faixa dura da célula — só o tamanho do furo
+varying float vHoleScale;// tamanho próprio do furo desta célula
+varying float vPhase;    // orientação própria dos lóbulos
 varying vec3  vNrm;
 varying vec3  vView;
 
@@ -227,8 +230,40 @@ void main() {
 
   vDir    = n;
   vCenter = aCenter;
-  vBand   = bandAt(aPlate);
   vNrm    = normalize(normalMatrix * n);
+
+  /* Duas leituras da mesma música, e elas não podem ser a mesma varying.
+   *
+   * O tamanho do furo é por célula, então vem da faixa dura — furo é uma
+   * coisa só, não tem gradiente por dentro.
+   *
+   * O sombreamento tem que vir do campo suave. aCenter é constante no
+   * triângulo, então a faixa dura salta de valor na divisa entre células;
+   * usada no brilho, ela desenha um degrau serrilhado atravessando a
+   * esfera, exatamente onde uma célula alta encosta numa baixa.
+   */
+  vCellBand = bandAt(aPlate);
+  vBand     = amp;
+
+  /* Tamanho do furo, por célula.
+   *
+   * Furos todos do mesmo tamanho leem como padrão industrial. Na
+   * referência há regiões de furo grande e regiões de furo miúdo, então
+   * são dois termos: um ruído de frequência baixa, que agrupa células
+   * vizinhas num mesmo regime, e um sorteio por célula, que quebra a
+   * regularidade dentro do grupo. Só ruído daria manchas suaves demais;
+   * só sorteio, sal e pimenta.
+   *
+   * Calculado aqui e não no fragment porque aCenter é constante no
+   * triângulo: o valor atravessa a interpolação intacto e sai de graça,
+   * em vez de custar um ruído por pixel.
+   */
+  vec3  c = normalize(aCenter);
+  float sorteio = fract(sin(dot(c, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+  float agrupa  = snoise(c * 1.35);
+
+  vHoleScale = 0.55 + 0.50 * smoothstep(-0.7, 0.7, agrupa) + 0.28 * sorteio;
+  vPhase     = sorteio * 6.2831853;
 
   vec4 mv = modelViewMatrix * vec4(pos, 1.0);
   vView = -mv.xyz;
@@ -246,24 +281,90 @@ uniform float uHoleAmp;  // o quanto a faixa abre mais
 varying vec3  vDir;
 varying vec3  vCenter;
 varying float vBand;
+varying float vCellBand;
+varying float vHoleScale;
+varying float vPhase;
 varying vec3  vNrm;
 varying vec3  vView;
 
 void main() {
-  // ângulo até o centro da célula, por pixel: é o que dá o furo redondo
-  float ang = acos(clamp(dot(normalize(vDir), normalize(vCenter)), -1.0, 1.0));
+  vec3 c = normalize(vCenter);
+  vec3 d = normalize(vDir);
 
-  // cada faixa abre o seu próprio furo, então os buracos têm tamanhos
-  // diferentes e mudam com a música — como na referência
-  float raio = uHole * (0.30 + 0.70 * uLive) + vBand * uHoleAmp;
-  if (ang < raio) discard;
+  // ângulo até o centro da célula, por pixel: é o que dá a borda redonda
+  float ang = acos(clamp(dot(d, c), -1.0, 1.0));
+
+  /* Ângulo em volta do centro da célula, para deformar o furo.
+   *
+   * A base tangente vira de repente perto dos polos, mas cada furo é
+   * independente: virar só gira os lóbulos daquele furo, não deixa
+   * costura como deixaria num campo contínuo.
+   */
+  vec3  cima = abs(c.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3  e1 = normalize(cross(cima, c));
+  vec3  e2 = cross(c, e1);
+  vec3  t  = d - c * dot(d, c);
+  float phi = atan(dot(t, e2), dot(t, e1));
+
+  // três harmônicos: o de 2 alonga o furo numa direção, os de 3 e 5
+  // tiram a circularidade sem virar estrela
+  float lobo = 1.0
+    + 0.14 * cos(2.0 * (phi - vPhase))
+    + 0.08 * sin(3.0 * phi + vPhase * 1.7)
+    + 0.04 * sin(5.0 * phi - vPhase);
+
+  // cada faixa abre o seu próprio furo, sobre o tamanho sorteado da célula
+  float raio = (uHole * (0.30 + 0.70 * uLive) + vCellBand * uHoleAmp) * vHoleScale * lobo;
+
+  /* Teto no raio.
+   *
+   * Duas razões. Passando do raio da célula as traves se rompem e a casca
+   * desmancha. E o halo em volta do furo tem largura fixa: se o furo
+   * chegar perto demais da divisa, o halo vaza para o outro lado, onde a
+   * célula vizinha tem outro raio — o brilho salta na fronteira e desenha
+   * um degrau serrilhado atravessando a esfera. Com o teto aqui e a faixa
+   * do halo estreita, o brilho morre antes da divisa.
+   */
+  raio = min(raio, 0.185);
+
+  // distância com sinal até a borda do furo: negativo é dentro
+  float sinal = ang - raio;
+
+  /* Satélites.
+   *
+   * Um furo por célula distribui buracos regularmente demais. Na
+   * referência os furos vêm em cachos: um grande com miúdos em volta. Cada
+   * célula abre até dois furos menores, deslocados do centro, e quantos
+   * ela abre sai do seu próprio sorteio — então há regiões cheias de
+   * miúdos e regiões só com o furo grande.
+   *
+   * O deslocamento somado ao raio fica dentro do raio da célula, senão o
+   * satélite invade a vizinha e come a trave entre as duas.
+   */
+  float quantos = smoothstep(0.30, 0.75, vHoleScale);
+  float raioSat = raio * (0.30 + 0.20 * quantos);
+  float dist = 0.115 + 0.045 * quantos;
+
+  if (vPhase > 1.4) {
+    vec3 s1 = normalize(c * cos(dist)
+            + (e1 * cos(vPhase * 2.1) + e2 * sin(vPhase * 2.1)) * sin(dist));
+    sinal = min(sinal, acos(clamp(dot(d, s1), -1.0, 1.0)) - raioSat);
+  }
+  if (vPhase > 3.6) {
+    float psi = vPhase * 2.1 + 2.4;
+    vec3 s2 = normalize(c * cos(dist * 1.15)
+            + (e1 * cos(psi) + e2 * sin(psi)) * sin(dist * 1.15));
+    sinal = min(sinal, acos(clamp(dot(d, s2), -1.0, 1.0)) - raioSat * 0.8);
+  }
+
+  if (sinal < 0.0) discard;
 
   // gl_FrontFacing vale aqui: isto são triângulos, não linhas
   vec3  nrm = normalize(vNrm) * (gl_FrontFacing ? 1.0 : -1.0);
   float fres = pow(1.0 - abs(dot(normalize(vView), nrm)), 2.2);
 
-  // 1 na beirada do furo, caindo para dentro da trave
-  float rim = 1.0 - smoothstep(raio, raio + 0.075, ang);
+  // 1 na beirada de qualquer um dos furos, caindo para dentro da trave
+  float rim = 1.0 - smoothstep(0.0, 0.045, sinal);
 
   float luz = max(0.0, dot(nrm, normalize(vec3(0.42, 0.78, 0.55))));
   vec3  pedra = vec3(0.052, 0.046, 0.062) * (0.35 + luz * 1.05);
@@ -280,6 +381,63 @@ void main() {
   if (!gl_FrontFacing) cor += uBright * (0.10 + vBand * 0.30);
 
   gl_FragColor = vec4(cor, 1.0);
+}
+`
+
+/* Aura: a energia em volta.
+ *
+ * Não é geometria com brilho, é um quadro chapado atrás do orbe. Um halo
+ * feito de casca luminosa teria que ser maior que o orbe e apareceria por
+ * dentro dos furos, denunciando a esfera falsa; chapado e desenhado antes
+ * de tudo, ele só emoldura.
+ *
+ * Fica fora do grupo que gira. Preso ao grupo, a irregularidade da borda
+ * giraria junto e a aura viraria um objeto sólido girando, em vez de um
+ * campo parado em volta.
+ */
+const AURA_VERT = `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`
+
+const AURA_FRAG = `
+uniform vec3  uDeep;
+uniform vec3  uBright;
+uniform float uLive;
+uniform float uPulse;
+uniform float uTime;
+uniform float uAura;
+
+varying vec2 vUv;
+
+void main() {
+  vec2  p = (vUv - 0.5) * 2.0;
+  float d = length(p);
+  float a = atan(p.y, p.x);
+
+  // a borda respira em harmônicos lentos: disco perfeito lê como lente
+  // suja, não como energia
+  float franja = 0.055 * sin(a * 3.0 + uTime * 0.35)
+               + 0.035 * sin(a * 5.0 - uTime * 0.23)
+               + 0.020 * sin(a * 9.0 + uTime * 0.51);
+
+  // borda do orbe em coordenada do quadro; o alcance abre com o som
+  float borda = 0.66;
+  float alcance = 0.30 + 0.16 * uLive + 0.10 * uPulse;
+
+  float f = smoothstep(borda + alcance + franja, borda - 0.10, d);
+  f *= f;                       // cai rápido, senão vira névoa chapada
+
+  // e some para dentro: quem preenche o miolo é o orbe
+  f *= smoothstep(borda - 0.34, borda - 0.02, d);
+
+  float i = uAura * (0.30 + uPulse * 0.75 + uLive * 0.45) * f;
+  vec3  cor = mix(uBright, uDeep, smoothstep(borda - 0.05, borda + 0.34, d));
+
+  gl_FragColor = vec4(cor, i);
 }
 `
 
@@ -379,8 +537,9 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       uPower:  { value: 2.6 },
 
       // pele Hexcore
-      uHole:    { value: 0.115 },
-      uHoleAmp: { value: 0.105 },
+      uHole:    { value: 0.085 },
+      uHoleAmp: { value: 0.065 },
+      uAura:    { value: reduced ? 0.55 : 1.0 },
       uPulse:   { value: 0 },
     }
 
@@ -447,6 +606,28 @@ export default function Orb({ sample, bands, theme, skin, className }) {
     const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.55 * 0.86, 4), coreMat)
     core.renderOrder = 2
 
+    /* transparent: false de propósito, apesar de a aura ser translúcida.
+     *
+     * O three separa a cena em fila opaca e fila transparente, e desenha a
+     * transparente inteira depois da opaca — entre filas, renderOrder não
+     * decide nada. Marcada como transparente, a aura saía por cima do orbe
+     * e somava sobre ele, lavando a casca de branco. Na fila opaca, com
+     * renderOrder -1, ela pinta o fundo antes e o orbe a cobre.
+     */
+    const auraMat = new THREE.ShaderMaterial({
+      uniforms: shellU,
+      vertexShader: AURA_VERT,
+      fragmentShader: AURA_FRAG,
+      transparent: false,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: false,
+    })
+    // 4.6 cobre o campo de visão em z=0 sem a franja encostar na borda da
+    // janela, onde ela seria cortada em reta
+    const aura = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 4.6), auraMat)
+    aura.renderOrder = -1
+
 
     const group = new THREE.Group()
     scene.add(group)
@@ -484,11 +665,13 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       if (depthPass) depthPass.visible = !hex
       if (plates) plates.visible = hex
       core.visible = hex
+      aura.visible = hex
     }
 
     applySkinRef.current = applySkin
     buildGeometry(detailFor(mount.clientWidth || 320, dpr))
     group.add(core)
+    scene.add(aura)   // fora do grupo: a aura não gira com o orbe
 
     const resize = () => {
       const w = mount.clientWidth || 1
@@ -563,9 +746,11 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       geo.dispose()
       tex.dispose()
       core.geometry.dispose()
+      aura.geometry.dispose()
       shellMat.dispose()
       depthMat.dispose()
       hexMat.dispose()
+      auraMat.dispose()
       coreMat.dispose()
       renderer.dispose()
       if (mount.contains(renderer.domElement)) mount.removeChild(renderer.domElement)

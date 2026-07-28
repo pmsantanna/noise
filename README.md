@@ -41,6 +41,26 @@ The cell centre is stored **per triangle**. Per vertex, a triangle straddling a 
 
 Each hole is sized by its own band, so the openings differ in size and change with the music. In silence they close to pinholes and the shell reads as solid. The material is double-sided and the inner face picks up the core, which is what gives the reference its contrast: a dark shell with light coming through it.
 
+Holes that are all one size read as perforated sheet metal. Three things break that up:
+
+- **Size varies per cell**, from a low-frequency noise that groups neighbouring cells into a common regime plus a per-cell draw that scatters within the group. Noise alone gives soft blotches; the draw alone gives salt and pepper.
+- **Shape is lobed**, three harmonics around the hole: one to stretch it along an axis, two to take the circularity off without making a star.
+- **Satellites.** Each cell opens up to two smaller holes offset from its own, and how many it opens comes from its own draw — so some regions fill with small holes around a big one and others keep just the one.
+
+Two shading signals share the cell and must not share a varying. Hole size reads the hard per-cell band, since a hole is one thing with no gradient inside it. Shading has to read the smooth six-band field: `aCenter` is constant across a triangle, so the hard band jumps at cell borders, and driving brightness with it draws a serrated step across the sphere wherever a loud cell meets a quiet one.
+
+The hole radius is capped for two reasons. Past the cell radius the struts break and the shell falls apart. And the rim glow has a fixed width, so a hole too close to the border spills its glow into the neighbour, which has a different radius — the brightness jumps at the border and draws that same staircase.
+
+---
+
+## The aura
+
+Not glowing geometry — a flat quad behind the orb. A halo built from a luminous shell would have to be larger than the orb, and it would show through the holes, giving away the fake sphere.
+
+It sits outside the rotating group. Parented to it, the ragged edge would spin along and the aura would read as a solid object turning rather than a field standing around one.
+
+It is marked `transparent: false` despite being translucent. Three.js splits the scene into an opaque list and a transparent list and draws the transparent one after all opaques — between lists, `renderOrder` decides nothing. Marked transparent, the aura drew over the orb and added onto it, washing the shell white. In the opaque list with `renderOrder: -1` it paints the background first and the orb covers it.
+
 ---
 
 ## Silence is a sphere
@@ -104,8 +124,9 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 | `uReact` | `0.19` | How hard a band pushes the surface out, linearly |
 | `uPeak` | `0.17` | A cubic term on top. It stays near zero until a band is genuinely loud, so the resting surface gets smoother while the peaks go higher — the two are not a trade-off |
 | `uBreath` | `0.10` | Background noise deformation, so the same track never draws the same shape twice. Gated by `uLive`, so it is absent in silence |
-| `uHole` | `0.115` | Hexcore: resting hole radius in radians. Scaled by `uLive`, so the shell closes in silence |
-| `uHoleAmp` | `0.105` | Hexcore: how much a loud band widens its own hole. `uHole + uHoleAmp` must stay under the cell radius (~0.25 rad at 64 bands) or the struts break apart |
+| `uHole` | `0.085` | Hexcore: resting hole radius in radians. Scaled by `uLive`, so the shell closes in silence |
+| `uHoleAmp` | `0.065` | Hexcore: how much a loud band widens its own hole. The result is capped at 0.185 rad — past the cell radius (~0.25 at 64 bands) the struts break |
+| `uAura` | `1.0` | Hexcore: overall aura brightness. Zero switches it off |
 | `uAlpha` | `0.82` | Overall opacity of the mesh |
 | `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |
 | `uDeep` / `uBright` | from the theme | Ends of the spectrum gradient, set per frame rather than at mount |
@@ -140,7 +161,7 @@ Mesh density is not a constant — `detailFor()` in `Orb.jsx` derives it from ho
 The tray menu also has:
 
 - **Size** — *Mini* 160×190, *Small* 200×238, *Medium* 260×309, *Large* 320×380. Same proportions, so the orb keeps the same share of the window, and the mesh re-tessellates to hold its on-screen density. Resizing anchors the bottom-right corner, so the widget stays in its corner instead of walking out of it.
-- **Skin** — *Wireframe*, the mesh sphere, or *Hexcore*: a continuous shell with holes opened through it, a lit core behind them, and iridescent rims. Pair it with the *Arcane* theme for the canonical purple-and-gold. In silence the holes close to pinholes and the shell reads as solid; a track opens them, each one sized by its own band.
+- **Skin** — *Wireframe*, the mesh sphere, or *Hexcore*: a continuous shell with holes opened through it, a lit core behind them, iridescent rims and an aura around it. Pair it with the *Arcane* theme for the canonical purple-and-gold. In silence the holes close to pinholes and the shell reads as solid; a track opens them, each one sized by its own band.
 - **Theme** — *Aurora* (violet → cyan, the default), *Ember* (red → amber), *Moss* (green → lime), *Ice* (blue → near-white), and *Drift*, which rotates the hue continuously: a full turn takes about six minutes, slow enough that you notice it has moved rather than watching it move.
 - **Spectrum** — show or hide the strip under the orb.
 - **Mesh** — turn the orb off and keep only the strip. The window shrinks to fit it — around 60 px tall at Mini, 99 at Large — because an unshrunk window would leave a large transparent area that is invisible but still a drag region, so you would be grabbing the window out of thin air. The renderer measures that height rather than the main process guessing it: the chrome shrinks by media query, so the content height depends on the width in a way only the CSS knows.
