@@ -29,13 +29,17 @@ The strip below the orb draws the same 64 bands. Bar 40 and cell 40 are the same
 
 ## The Hexcore skin
 
-The hexagons come almost for free. Scatter N points on a sphere by Fibonacci spiral, take their Voronoi cells, and you get hexagons — with exactly twelve pentagons, which the topology of a sphere insists on, the same twelve you find on a football. The band layout was already built on those cells, so the plates and the frequencies are the same partition.
+One shell, with holes cut in it.
 
-A plate only reads as stone if every one of its vertices takes the same transform, so how far it lifts, how fast it spins and where it shrinks toward all depend on the cell centre alone, never on the vertex.
+The first attempt made loose plates that floated apart. Wrong: in the reference the structure is continuous, and it is precisely because it is continuous that you can see the inner face of the far side through the openings. Separate plates have no far side to see.
 
-The plates are their own geometry rather than a carve-up of the wireframe icosahedron. Marking each of that mesh's triangles with a cell does work — and it has to be per triangle, since a per-vertex mark drags the three corners of a border triangle toward different centres and stretches it across the gap, webbing the plates together instead of parting them. But then the plate's edge is the jagged outline of those triangles, and at Mini only four or five triangles span a cell radius, so the hexagon comes out as a serrated blob. A fan of six triangles around each seed gives an exact edge at any size, and drops the count from tens of thousands of triangles to 64 × 6.
+So no geometry is carved up. The shell is the same closed mesh the wireframe uses, and the hole is opened in the fragment shader — each cell discards the pixels around its own seed. What is left between the holes are the struts, and they stay connected because they were never cut apart.
 
-Plates are opaque and write depth, so they occlude the core themselves and it shows only through the seams. The rune glow is keyed to a radial coordinate that runs 1 at the plate centre to 0 at its rim.
+The hole test is an angle to the cell centre, evaluated **per pixel**, not read from a value interpolated at the vertices. That is the difference between a round rim and a polygon with as many sides as the subdivision happens to give.
+
+The cell centre is stored **per triangle**. Per vertex, a triangle straddling a border interpolates between two seeds and yields a centre that exists nowhere; the angle comes out wrong and the hole rim lights up along the whole division, drawing a staircase over the struts. Constant across the triangle, it is never interpolated — and the mesh arrives non-indexed, so that costs no duplication.
+
+Each hole is sized by its own band, so the openings differ in size and change with the music. In silence they close to pinholes and the shell reads as solid. The material is double-sided and the inner face picks up the core, which is what gives the reference its contrast: a dark shell with light coming through it.
 
 ---
 
@@ -100,9 +104,8 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 | `uReact` | `0.19` | How hard a band pushes the surface out, linearly |
 | `uPeak` | `0.17` | A cubic term on top. It stays near zero until a band is genuinely loud, so the resting surface gets smoother while the peaks go higher — the two are not a trade-off |
 | `uBreath` | `0.10` | Background noise deformation, so the same track never draws the same shape twice. Gated by `uLive`, so it is absent in silence |
-| `uGap` | `0.115` | Hexcore: how far each plate shrinks toward its own centre, which is what opens the seams. Scaled by `uLive`, so the shell closes in silence |
-| `uLift` | `0.26` | Hexcore: how far a loud band pushes its plate off the shell |
-| `uSpin` | `0.10` | Hexcore: plate rotation about its own axis, rate and direction varying per plate |
+| `uHole` | `0.115` | Hexcore: resting hole radius in radians. Scaled by `uLive`, so the shell closes in silence |
+| `uHoleAmp` | `0.105` | Hexcore: how much a loud band widens its own hole. `uHole + uHoleAmp` must stay under the cell radius (~0.25 rad at 64 bands) or the struts break apart |
 | `uAlpha` | `0.82` | Overall opacity of the mesh |
 | `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |
 | `uDeep` / `uBright` | from the theme | Ends of the spectrum gradient, set per frame rather than at mount |
@@ -137,7 +140,7 @@ Mesh density is not a constant — `detailFor()` in `Orb.jsx` derives it from ho
 The tray menu also has:
 
 - **Size** — *Mini* 160×190, *Small* 200×238, *Medium* 260×309, *Large* 320×380. Same proportions, so the orb keeps the same share of the window, and the mesh re-tessellates to hold its on-screen density. Resizing anchors the bottom-right corner, so the widget stays in its corner instead of walking out of it.
-- **Skin** — *Wireframe*, the mesh sphere, or *Hexcore*: the shell breaks into hexagonal stone plates that drift apart, spin in place, and let a lit core through the seams. Pair it with the *Arcane* theme for the canonical purple-and-gold. Closed and nearly unlit in silence; the plates part and the seams catch fire when a track plays.
+- **Skin** — *Wireframe*, the mesh sphere, or *Hexcore*: a continuous shell with holes opened through it, a lit core behind them, and iridescent rims. Pair it with the *Arcane* theme for the canonical purple-and-gold. In silence the holes close to pinholes and the shell reads as solid; a track opens them, each one sized by its own band.
 - **Theme** — *Aurora* (violet → cyan, the default), *Ember* (red → amber), *Moss* (green → lime), *Ice* (blue → near-white), and *Drift*, which rotates the hue continuously: a full turn takes about six minutes, slow enough that you notice it has moved rather than watching it move.
 - **Spectrum** — show or hide the strip under the orb.
 - **Mesh** — turn the orb off and keep only the strip. The window shrinks to fit it — around 60 px tall at Mini, 99 at Large — because an unshrunk window would leave a large transparent area that is invisible but still a drag region, so you would be grabbing the window out of thin air. The renderer measures that height rather than the main process guessing it: the chrome shrinks by media query, so the content height depends on the width in a way only the CSS knows.

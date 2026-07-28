@@ -65,7 +65,47 @@ export function assignCells(geometry, seeds) {
   const weightsA = new Float32Array(n * 4)
   const weightsB = new Float32Array(n * 4)
 
+  const plateCell = new Float32Array(n)
+  const plateCenter = new Float32Array(n * 3)
+
   const v = new THREE.Vector3()
+
+  /* Centro da célula por triângulo, não por vértice.
+   *
+   * O furo da pele Hexcore é medido no fragment pelo ângulo até este
+   * centro. Guardado por vértice, um triângulo que cruza a fronteira
+   * interpola entre duas sementes e entrega um centro que não existe — o
+   * ângulo sai errado e a beirada do furo acende ao longo de toda a
+   * divisa, desenhando um serrilhado sobre as traves.
+   *
+   * Constante no triângulo, o centro nunca é interpolado. A geometria vem
+   * não indexada, então cada triângulo já tem os seus vértices e isso não
+   * custa duplicação nenhuma.
+   */
+  const centroide = new THREE.Vector3()
+  for (let t = 0; t < n; t += 3) {
+    centroide.set(0, 0, 0)
+    for (let k = 0; k < 3; k++) {
+      v.fromBufferAttribute(pos, t + k)
+      centroide.add(v)
+    }
+    centroide.normalize()
+
+    let melhor = -2
+    let dono = 0
+    for (let s = 0; s < seeds.length; s++) {
+      const d = centroide.dot(seeds[s])
+      if (d > melhor) { melhor = d; dono = s }
+    }
+
+    const c = seeds[dono]
+    for (let k = 0; k < 3; k++) {
+      plateCell[t + k] = dono
+      plateCenter[(t + k) * 3] = c.x
+      plateCenter[(t + k) * 3 + 1] = c.y
+      plateCenter[(t + k) * 3 + 2] = c.z
+    }
+  }
 
   // K+1 mais próximas, em ordem decrescente de produto escalar
   const dots = new Float64Array(K + 1)
@@ -119,99 +159,8 @@ export function assignCells(geometry, seeds) {
   geometry.setAttribute('aCellsB', new THREE.BufferAttribute(cellsB, 4))
   geometry.setAttribute('aWeights', new THREE.BufferAttribute(weightsA, 4))
   geometry.setAttribute('aWeightsB', new THREE.BufferAttribute(weightsB, 4))
-}
-
-/**
- * Uma malha só de placas, uma por faixa, para a pele Hexcore.
- *
- * A primeira tentativa foi recortar as placas do próprio icosaedro,
- * marcando cada triângulo com a sua célula. Funciona, mas a borda da placa
- * passa a ser o contorno serrilhado dos triângulos, e no tamanho da janela
- * cabem só quatro ou cinco triângulos no raio de uma célula — o hexágono
- * vira uma mancha denteada.
- *
- * Aqui cada placa é um leque de seis triângulos em torno da sua semente,
- * com os vértices do anel postos sobre a esfera. A borda sai exata em
- * qualquer tamanho, o hexágono é o de verdade, e o total desaba de dezenas
- * de milhares de triângulos para 64 × 6.
- *
- * As células de Voronoi de uma espiral de Fibonacci já são quase todas
- * hexagonais — com doze pentágonos, que a topologia da esfera exige, como
- * numa bola de futebol. Desenhá-las como hexágonos regulares é menos
- * aproximação do que parece.
- *
- * aEdge sai 1 no centro e 0 no anel, que é o degradê radial de onde o
- * brilho de runa é lido.
- */
-export function plateGeometry(seeds, radius) {
-  const LADOS = 6
-
-  // raio angular de um hexágono com a área de uma célula: para N células,
-  // cada uma cobre 4π/N esferorradianos
-  const areaCelula = (4 * Math.PI) / seeds.length
-  const rho = Math.sqrt(areaCelula / ((3 * Math.sqrt(3)) / 2))
-
-  const verts = seeds.length * LADOS * 3
-  const positions = new Float32Array(verts * 3)
-  const centers = new Float32Array(verts * 3)
-  const plates = new Float32Array(verts)
-  const edges = new Float32Array(verts)
-
-  const t1 = new THREE.Vector3()
-  const t2 = new THREE.Vector3()
-  const anel = []
-  let w = 0
-
-  const escreve = (p, c, indice, borda) => {
-    positions[w * 3] = p.x * radius
-    positions[w * 3 + 1] = p.y * radius
-    positions[w * 3 + 2] = p.z * radius
-    centers[w * 3] = c.x
-    centers[w * 3 + 1] = c.y
-    centers[w * 3 + 2] = c.z
-    plates[w] = indice
-    edges[w] = borda
-    w++
-  }
-
-  for (let i = 0; i < seeds.length; i++) {
-    const c = seeds[i]
-
-    // uma base tangente por placa. A escolha salta perto dos polos, mas as
-    // placas são independentes: saltar só gira aquele hexágono no lugar,
-    // não deixa costura como deixaria num campo contínuo.
-    const eixo = Math.abs(c.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)
-    t1.crossVectors(eixo, c).normalize()
-    t2.crossVectors(c, t1).normalize()
-
-    // fase própria, senão todos os hexágonos apontam para o mesmo lado
-    const fase = (i * 2.39996) % (Math.PI / 3)
-
-    anel.length = 0
-    for (let k = 0; k < LADOS; k++) {
-      const a = fase + (k * 2 * Math.PI) / LADOS
-      anel.push(
-        new THREE.Vector3()
-          .copy(c).multiplyScalar(Math.cos(rho))
-          .addScaledVector(t1, Math.cos(a) * Math.sin(rho))
-          .addScaledVector(t2, Math.sin(a) * Math.sin(rho))
-          .normalize()
-      )
-    }
-
-    for (let k = 0; k < LADOS; k++) {
-      escreve(c, c, i, 1)
-      escreve(anel[k], c, i, 0)
-      escreve(anel[(k + 1) % LADOS], c, i, 0)
-    }
-  }
-
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  geo.setAttribute('aCenter', new THREE.BufferAttribute(centers, 3))
-  geo.setAttribute('aPlate', new THREE.BufferAttribute(plates, 1))
-  geo.setAttribute('aEdge', new THREE.BufferAttribute(edges, 1))
-  return geo
+  geometry.setAttribute('aPlate', new THREE.BufferAttribute(plateCell, 1))
+  geometry.setAttribute('aCenter', new THREE.BufferAttribute(plateCenter, 3))
 }
 
 /**

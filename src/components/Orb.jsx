@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
-import { fibonacciSeeds, assignCells, plateGeometry, createBandTexture } from './voronoi'
+import { fibonacciSeeds, assignCells, createBandTexture } from './voronoi'
 import { paletteAt } from '../themes'
 
 /* Ashima simplex noise 3D — só para a respiração de fundo */
@@ -161,35 +161,43 @@ void main() {
 `
 
 /* ---------------------------------------------------------------------
- * Pele Hexcore: a casca se parte em placas que flutuam e giram, com o
- * núcleo aceso vazando pelas fendas.
+ * Pele Hexcore: uma casca só, furada.
  *
- * As células saem hexagonais de graça. Distribuir N pontos numa esfera por
- * espiral de Fibonacci e tomar as células de Voronoi dá quase só hexágonos
- * — com exatamente doze pentágonos, que a topologia da esfera exige, do
- * mesmo jeito que numa bola de futebol.
+ * A primeira versão eram placas soltas flutuando. Errado: na referência a
+ * estrutura é contínua, e é justamente por ser contínua que se enxerga a
+ * face interna do outro lado através dos furos. Placas separadas não têm
+ * "outro lado".
  *
- * Rigidez é o ponto delicado. Uma placa só lê como pedra se todos os seus
- * vértices sofrerem a mesma transformação, então tudo aqui — o quanto sobe,
- * o quanto gira, para onde encolhe — depende só do centro da célula, nunca
- * da posição do vértice.
+ * Então nada de recortar geometria. A casca é a mesma malha fechada, e o
+ * buraco é aberto no fragment: cada célula descarta os pixels em volta da
+ * sua semente. O que sobra entre os furos são as traves, e elas continuam
+ * ligadas porque nunca foram separadas.
+ *
+ * O teste do furo é feito por ângulo até o centro da célula, calculado por
+ * pixel — não por um valor interpolado nos vértices. É a diferença entre
+ * uma borda redonda e um polígono denteado com o número de lados que a
+ * subdivisão der.
  * ------------------------------------------------------------------- */
 
 const HEX_VERT = `
 uniform float     uTime;
 uniform sampler2D uBands;
 uniform float     uCells;
-uniform float     uGap;    // o quanto cada placa encolhe: abre as fendas
-uniform float     uLift;   // o quanto a faixa afasta a placa do centro
-uniform float     uSpin;   // giro da placa em torno do próprio eixo
+uniform float     uReact;
+uniform float     uPeak;
+uniform float     uBreath;
 uniform float     uLive;
 
+attribute vec4  aCells;
+attribute vec4  aCellsB;
+attribute vec4  aWeights;
+attribute vec4  aWeightsB;
 attribute float aPlate;
 attribute vec3  aCenter;
-attribute float aEdge;
 
-varying float vEdge;
-varying float vAmp;
+varying vec3  vDir;      // direção do vértice na esfera
+varying vec3  vCenter;   // direção da semente dona
+varying float vBand;     // a faixa daquela célula
 varying vec3  vNrm;
 varying vec3  vView;
 
@@ -199,38 +207,28 @@ float bandAt(float i) {
   return texture2D(uBands, vec2((i + 0.5) / uCells, 0.5)).r;
 }
 
-// Rodrigues: gira v em torno de um eixo unitário
-vec3 girar(vec3 v, vec3 eixo, float a) {
-  float s = sin(a), c = cos(a);
-  return v * c + cross(eixo, v) * s + eixo * dot(eixo, v) * (1.0 - c);
-}
-
 void main() {
   float radius = length(position);
   vec3  n = position / radius;
-  vec3  c = normalize(aCenter);
 
-  float amp = bandAt(aPlate);
+  // a casca se deforma como no arame: campo suave de seis faixas, para o
+  // volume não ganhar vinco entre células vizinhas
+  float amp = dot(aWeights,  vec4(bandAt(aCells.x),  bandAt(aCells.y),
+                                  bandAt(aCells.z),  bandAt(aCells.w)))
+            + dot(aWeightsB, vec4(bandAt(aCellsB.x), bandAt(aCellsB.y),
+                                  bandAt(aCellsB.z), bandAt(aCellsB.w)));
 
-  // encolher na direção do centro da própria célula é o que abre a fenda.
-  // fechada no silêncio, aberta no som — o orbe volta a ser uma casca
-  // inteira quando não há nada tocando
-  float fenda = uGap * (0.35 + 0.65 * uLive);
-  vec3 p = normalize(mix(n, c, fenda));
+  float n1 = snoise(position * 0.90 + vec3(0.0, uTime * 0.22, uTime * 0.10));
+  float n2 = snoise(position * 1.75 + vec3(uTime * 0.16, 0.0, -uTime * 0.24));
+  float breath = (n1 * 0.80 + n2 * 0.20) * uLive;
 
-  // giro próprio, com ritmo diferente por placa e sentido alternado
-  float semente = snoise(c * 7.0);
-  p = girar(p, c, uTime * uSpin * sign(semente) * (0.5 + abs(semente)));
+  float push = amp * uReact + amp * amp * amp * uPeak;
+  vec3  pos = n * (radius + breath * uBreath + push);
 
-  // sobe com a faixa e respira devagar; ambos constantes na placa, senão
-  // ela deixaria de ser rígida
-  float sobe = uLift * amp + 0.030 * snoise(c * 1.7 + uTime * 0.18) * uLive;
-
-  vec3 pos = p * (radius + sobe);
-
-  vEdge = aEdge;
-  vAmp  = amp;
-  vNrm  = normalize(normalMatrix * p);
+  vDir    = n;
+  vCenter = aCenter;
+  vBand   = bandAt(aPlate);
+  vNrm    = normalize(normalMatrix * n);
 
   vec4 mv = modelViewMatrix * vec4(pos, 1.0);
   vView = -mv.xyz;
@@ -242,41 +240,51 @@ const HEX_FRAG = `
 uniform vec3  uDeep;
 uniform vec3  uBright;
 uniform float uLive;
+uniform float uHole;     // raio do furo em repouso, em radianos
+uniform float uHoleAmp;  // o quanto a faixa abre mais
 
-varying float vEdge;
-varying float vAmp;
+varying vec3  vDir;
+varying vec3  vCenter;
+varying float vBand;
 varying vec3  vNrm;
 varying vec3  vView;
 
 void main() {
-  vec3  nrm = normalize(vNrm);
-  float fres = pow(1.0 - abs(dot(normalize(vView), nrm)), 3.0);
+  // ângulo até o centro da célula, por pixel: é o que dá o furo redondo
+  float ang = acos(clamp(dot(normalize(vDir), normalize(vCenter)), -1.0, 1.0));
 
-  /* 1 na aresta da placa, 0 no miolo.
-   *
-   * A faixa é estreita de propósito. aEdge vem normalizado pelo máximo
-   * global, e o máximo mora no centro da maior célula, então o valor
-   * típico da superfície é baixo — com uma faixa larga o smoothstep
-   * engole a placa inteira e tudo vira brasa em vez de uma runa na borda.
-   */
-  float runa = 1.0 - smoothstep(0.0, 0.11, vEdge);
+  // cada faixa abre o seu próprio furo, então os buracos têm tamanhos
+  // diferentes e mudam com a música — como na referência
+  float raio = uHole * (0.30 + 0.70 * uLive) + vBand * uHoleAmp;
+  if (ang < raio) discard;
 
-  // a pedra é quase preta; o que se vê dela é o relevo
-  float luz = max(0.0, dot(nrm, normalize(vec3(0.45, 0.75, 0.55))));
-  vec3 pedra = vec3(0.052, 0.045, 0.058) * (0.40 + luz * 1.15);
+  // gl_FrontFacing vale aqui: isto são triângulos, não linhas
+  vec3  nrm = normalize(vNrm) * (gl_FrontFacing ? 1.0 : -1.0);
+  float fres = pow(1.0 - abs(dot(normalize(vView), nrm)), 2.2);
 
-  // a runa é quente e fica na junta; o miolo recebe só um leito frio, que
-  // acende quando a faixa daquela placa toca
-  vec3 runas = uBright * runa * (0.42 + uLive * 0.40 + vAmp * 0.85);
-  vec3 leito = uDeep * (1.0 - runa) * (0.06 + vAmp * 0.55);
-  vec3 borda = uBright * fres * 0.22;
+  // 1 na beirada do furo, caindo para dentro da trave
+  float rim = 1.0 - smoothstep(raio, raio + 0.075, ang);
 
-  gl_FragColor = vec4(pedra + runas + leito + borda, 1.0);
+  float luz = max(0.0, dot(nrm, normalize(vec3(0.42, 0.78, 0.55))));
+  vec3  pedra = vec3(0.052, 0.046, 0.062) * (0.35 + luz * 1.05);
+
+  // a irisação da referência: a cor vira ao longo do ângulo de visada
+  vec3 iris = mix(uDeep, uBright, fres);
+
+  vec3 cor = pedra
+           + iris * (fres * 0.42 + rim * (0.45 + uLive * 0.40) + vBand * 0.55);
+
+  // a face interna, vista pelos furos, recebe a luz do núcleo. Fica mais
+  // clara que a trave — é isso que dá o contraste da referência, casca
+  // escura com luz atravessando
+  if (!gl_FrontFacing) cor += uBright * (0.10 + vBand * 0.30);
+
+  gl_FragColor = vec4(cor, 1.0);
 }
 `
 
-/* Núcleo: a luz que aparece pelas fendas. Aditivo e sem escrever
- * profundidade, então as placas o escondem e as frestas o revelam. */
+/* Núcleo: a luz que aparece pelos furos. Aditivo e sem escrever
+ * profundidade, então a casca o esconde e as aberturas o revelam. */
 const CORE_VERT = `
 varying vec3 vNrm;
 varying vec3 vView;
@@ -371,10 +379,9 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       uPower:  { value: 2.6 },
 
       // pele Hexcore
-      uGap:    { value: reduced ? 0.06 : 0.115 },
-      uLift:   { value: reduced ? 0.12 : 0.26 },
-      uSpin:   { value: reduced ? 0.00 : 0.10 },
-      uPulse:  { value: 0 },
+      uHole:    { value: 0.115 },
+      uHoleAmp: { value: 0.105 },
+      uPulse:   { value: 0 },
     }
 
     // `side` não faz diferença aqui: em wireframe a malha vira gl.LINES e
@@ -440,8 +447,6 @@ export default function Orb({ sample, bands, theme, skin, className }) {
     const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.55 * 0.86, 4), coreMat)
     core.renderOrder = 2
 
-    // uma malha só, independente da subdivisão do orbe de arame
-    const plates = new THREE.Mesh(plateGeometry(seeds, 1.55), hexMat)
 
     const group = new THREE.Group()
     scene.add(group)
@@ -449,12 +454,13 @@ export default function Orb({ sample, bands, theme, skin, className }) {
     let geo = null
     let shell = null
     let depthPass = null
+    let plates = null
     let detail = 0
 
     const buildGeometry = (next) => {
       detail = next
       if (shell) {
-        group.remove(shell, depthPass)
+        group.remove(shell, depthPass, plates)
         geo.dispose()
       }
       // detail é subdivisão linear: 20·(detail+1)² triângulos
@@ -463,9 +469,10 @@ export default function Orb({ sample, bands, theme, skin, className }) {
 
       depthPass = new THREE.Mesh(geo, depthMat)
       shell = new THREE.Mesh(geo, shellMat)
+      plates = new THREE.Mesh(geo, hexMat)   // a casca furada, mesma malha
       depthPass.renderOrder = 0   // profundidade antes das linhas
       shell.renderOrder = 1
-      group.add(depthPass, shell)
+      group.add(depthPass, shell, plates)
       applySkin()
     }
 
@@ -475,13 +482,13 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       const hex = skinRef.current === 'hexcore'
       if (shell) shell.visible = !hex
       if (depthPass) depthPass.visible = !hex
-      plates.visible = hex
+      if (plates) plates.visible = hex
       core.visible = hex
     }
 
     applySkinRef.current = applySkin
     buildGeometry(detailFor(mount.clientWidth || 320, dpr))
-    group.add(plates, core)
+    group.add(core)
 
     const resize = () => {
       const w = mount.clientWidth || 1
@@ -556,7 +563,6 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       geo.dispose()
       tex.dispose()
       core.geometry.dispose()
-      plates.geometry.dispose()
       shellMat.dispose()
       depthMat.dispose()
       hexMat.dispose()
