@@ -44,12 +44,15 @@ Each hole is sized by its own band, so the openings differ in size and change wi
 Holes that are all one size read as perforated sheet metal. Three things break that up:
 
 - **Size varies per cell**, from a low-frequency noise that groups neighbouring cells into a common regime plus a per-cell draw that scatters within the group. Noise alone gives soft blotches; the draw alone gives salt and pepper.
+- **A floor on the radius.** The lobes are multiplicative, so on a small hole the harmonic outweighs the radius itself and the shape stops being a deformed circle and becomes a splash — below that floor there aren't enough pixels for the rim to resolve at all.
 - **Shape is lobed**, three harmonics around the hole: one to stretch it along an axis, two to take the circularity off without making a star.
 - **Satellites.** Each cell opens up to two smaller holes offset from its own, and how many it opens comes from its own draw — so some regions fill with small holes around a big one and others keep just the one.
 
 Two shading signals share the cell and must not share a varying. Hole size reads the hard per-cell band, since a hole is one thing with no gradient inside it. Shading has to read the smooth six-band field: `aCenter` is constant across a triangle, so the hard band jumps at cell borders, and driving brightness with it draws a serrated step across the sphere wherever a loud cell meets a quiet one.
 
-The hole radius is capped for two reasons. Past the cell radius the struts break and the shell falls apart. And the rim glow has a fixed width, so a hole too close to the border spills its glow into the neighbour, which has a different radius — the brightness jumps at the border and draws that same staircase.
+Seeds sit about 0.476 rad apart centre to centre — hexagons of area 4π/64 — so the half-distance is 0.238 and that is the whole budget. Holes run at roughly 0.21 typical against a 0.228 cap, which leaves struts of a few hundredths of a radian: thin, right at the edge of breaking, which is how the reference reads. The cap is what keeps it from actually falling apart.
+
+The rim width shrinks with the strut rather than staying fixed. Fixed, a large hole would spill its glow past the border into a neighbour with a different radius, and the brightness would jump there — the same serrated step again.
 
 ---
 
@@ -124,8 +127,8 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 | `uReact` | `0.19` | How hard a band pushes the surface out, linearly |
 | `uPeak` | `0.17` | A cubic term on top. It stays near zero until a band is genuinely loud, so the resting surface gets smoother while the peaks go higher — the two are not a trade-off |
 | `uBreath` | `0.10` | Background noise deformation, so the same track never draws the same shape twice. Gated by `uLive`, so it is absent in silence |
-| `uHole` | `0.085` | Hexcore: resting hole radius in radians. Scaled by `uLive`, so the shell closes in silence |
-| `uHoleAmp` | `0.065` | Hexcore: how much a loud band widens its own hole. The result is capped at 0.185 rad — past the cell radius (~0.25 at 64 bands) the struts break |
+| `uHole` | `0.225` | Hexcore: base hole radius in radians. Scaled by `uLive`, so the shell closes in silence |
+| `uHoleAmp` | `0.050` | Hexcore: how much a loud band widens its own hole. The result is clamped to 0.075–0.228 rad; the ceiling is what keeps the struts from breaking, the floor what keeps small holes from degenerating into splashes |
 | `uAura` | `1.0` | Hexcore: overall aura brightness. Zero switches it off |
 | `uAlpha` | `0.82` | Overall opacity of the mesh |
 | `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |

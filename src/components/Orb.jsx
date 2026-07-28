@@ -262,7 +262,7 @@ void main() {
   float sorteio = fract(sin(dot(c, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
   float agrupa  = snoise(c * 1.35);
 
-  vHoleScale = 0.55 + 0.50 * smoothstep(-0.7, 0.7, agrupa) + 0.28 * sorteio;
+  vHoleScale = 0.55 + 0.40 * smoothstep(-0.7, 0.7, agrupa) + 0.16 * sorteio;
   vPhase     = sorteio * 6.2831853;
 
   vec4 mv = modelViewMatrix * vec4(pos, 1.0);
@@ -316,16 +316,19 @@ void main() {
   // cada faixa abre o seu próprio furo, sobre o tamanho sorteado da célula
   float raio = (uHole * (0.30 + 0.70 * uLive) + vCellBand * uHoleAmp) * vHoleScale * lobo;
 
-  /* Teto no raio.
+  /* Piso e teto no raio.
    *
-   * Duas razões. Passando do raio da célula as traves se rompem e a casca
-   * desmancha. E o halo em volta do furo tem largura fixa: se o furo
-   * chegar perto demais da divisa, o halo vaza para o outro lado, onde a
-   * célula vizinha tem outro raio — o brilho salta na fronteira e desenha
-   * um degrau serrilhado atravessando a esfera. Com o teto aqui e a faixa
-   * do halo estreita, o brilho morre antes da divisa.
+   * O piso porque os lóbulos são multiplicativos: num furo pequeno o
+   * harmônico pesa mais que o próprio raio e a forma degenera — deixa de
+   * ser um círculo deformado e vira um respingo. Abaixo deste piso não há
+   * pixels suficientes para a borda sequer se resolver.
+   *
+   * O teto porque, passando do raio da célula, as traves se rompem e a
+   * casca desmancha. As sementes ficam a ~0.476 rad de centro a centro
+   * (hexágonos de área 4π/64), então dois furos vizinhos no teto deixam
+   * uma trave de ~0.03 rad: no limite de romper, que é como a referência é.
    */
-  raio = min(raio, 0.185);
+  raio = clamp(raio, 0.075, 0.228);
 
   // distância com sinal até a borda do furo: negativo é dentro
   float sinal = ang - raio;
@@ -341,20 +344,24 @@ void main() {
    * O deslocamento somado ao raio fica dentro do raio da célula, senão o
    * satélite invade a vizinha e come a trave entre as duas.
    */
-  float quantos = smoothstep(0.30, 0.75, vHoleScale);
-  float raioSat = raio * (0.30 + 0.20 * quantos);
-  float dist = 0.115 + 0.045 * quantos;
+  float raioSat = max(0.042, raio * 0.42);
+  float dist = raio + raioSat + 0.028;   // encostado no furo principal
 
-  if (vPhase > 1.4) {
-    vec3 s1 = normalize(c * cos(dist)
-            + (e1 * cos(vPhase * 2.1) + e2 * sin(vPhase * 2.1)) * sin(dist));
+  // só cabe onde o furo principal é pequeno; num furo grande o satélite
+  // passaria da divisa e comeria a trave. Sai daí, de graça, o desenho da
+  // referência: cachos de miúdos onde os furos são pequenos, e furo grande
+  // sozinho no resto
+  bool cabe = (dist + raioSat) < 0.232;
+
+  if (cabe && vPhase > 1.2) {
+    float psi = vPhase * 2.1;
+    vec3 s1 = normalize(c * cos(dist) + (e1 * cos(psi) + e2 * sin(psi)) * sin(dist));
     sinal = min(sinal, acos(clamp(dot(d, s1), -1.0, 1.0)) - raioSat);
   }
-  if (vPhase > 3.6) {
-    float psi = vPhase * 2.1 + 2.4;
-    vec3 s2 = normalize(c * cos(dist * 1.15)
-            + (e1 * cos(psi) + e2 * sin(psi)) * sin(dist * 1.15));
-    sinal = min(sinal, acos(clamp(dot(d, s2), -1.0, 1.0)) - raioSat * 0.8);
+  if (cabe && vPhase > 3.4) {
+    float psi = vPhase * 2.1 + 2.35;
+    vec3 s2 = normalize(c * cos(dist) + (e1 * cos(psi) + e2 * sin(psi)) * sin(dist));
+    sinal = min(sinal, acos(clamp(dot(d, s2), -1.0, 1.0)) - raioSat * 0.82);
   }
 
   if (sinal < 0.0) discard;
@@ -363,8 +370,14 @@ void main() {
   vec3  nrm = normalize(vNrm) * (gl_FrontFacing ? 1.0 : -1.0);
   float fres = pow(1.0 - abs(dot(normalize(vView), nrm)), 2.2);
 
-  // 1 na beirada de qualquer um dos furos, caindo para dentro da trave
-  float rim = 1.0 - smoothstep(0.0, 0.045, sinal);
+  /* 1 na beirada de qualquer um dos furos, caindo para dentro da trave.
+   *
+   * A largura encolhe junto com a trave. Fixa, ela vazaria a divisa quando
+   * o furo é grande, e o brilho saltaria contra a célula vizinha, que tem
+   * outro raio — de novo o degrau serrilhado.
+   */
+  float rimW = clamp((0.240 - raio) * 0.60, 0.006, 0.045);
+  float rim = 1.0 - smoothstep(0.0, rimW, sinal);
 
   float luz = max(0.0, dot(nrm, normalize(vec3(0.42, 0.78, 0.55))));
   vec3  pedra = vec3(0.052, 0.046, 0.062) * (0.35 + luz * 1.05);
@@ -537,8 +550,8 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       uPower:  { value: 2.6 },
 
       // pele Hexcore
-      uHole:    { value: 0.085 },
-      uHoleAmp: { value: 0.065 },
+      uHole:    { value: 0.225 },
+      uHoleAmp: { value: 0.050 },
       uAura:    { value: reduced ? 0.55 : 1.0 },
       uPulse:   { value: 0 },
     }
