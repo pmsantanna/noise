@@ -194,12 +194,14 @@ attribute vec4  aWeights;
 attribute vec4  aWeightsB;
 attribute float aPlate;
 attribute vec3  aCenter;
+attribute float aRoom;
 
 varying vec3  vDir;      // direção do vértice na esfera
 varying vec3  vCenter;   // direção da semente dona
 varying float vBand;     // campo suave das seis faixas — sombreamento
 varying float vCellBand; // faixa dura da célula — só o tamanho do furo
 varying float vHoleScale;// tamanho próprio do furo desta célula
+varying float vRoom;     // até onde esta célula pode abrir sem romper
 varying float vPhase;    // orientação própria dos lóbulos
 varying vec3  vNrm;
 varying vec3  vView;
@@ -244,6 +246,7 @@ void main() {
    */
   vCellBand = bandAt(aPlate);
   vBand     = amp;
+  vRoom     = aRoom;
 
   /* Tamanho do furo, por célula.
    *
@@ -277,12 +280,14 @@ uniform vec3  uBright;
 uniform float uLive;
 uniform float uHole;     // raio do furo em repouso, em radianos
 uniform float uHoleAmp;  // o quanto a faixa abre mais
+uniform float uHoleMin;  // piso, para o furo não degenerar
 
 varying vec3  vDir;
 varying vec3  vCenter;
 varying float vBand;
 varying float vCellBand;
 varying float vHoleScale;
+varying float vRoom;
 varying float vPhase;
 varying vec3  vNrm;
 varying vec3  vView;
@@ -306,12 +311,17 @@ void main() {
   vec3  t  = d - c * dot(d, c);
   float phi = atan(dot(t, e2), dot(t, e1));
 
-  // três harmônicos: o de 2 alonga o furo numa direção, os de 3 e 5
-  // tiram a circularidade sem virar estrela
+  /* Deformação do furo.
+   *
+   * Praticamente só o harmônico de 2, que é uma elipse: sempre convexa,
+   * sempre redonda. Os de 3 e 5 é que davam as formas quadriculares — um
+   * harmônico de ordem k desenha um polígono arredondado de k lados, e em
+   * amplitude alta o polígono aparece antes do círculo. Ficam só como um
+   * traço, para tirar a perfeição sem impor forma.
+   */
   float lobo = 1.0
-    + 0.14 * cos(2.0 * (phi - vPhase))
-    + 0.08 * sin(3.0 * phi + vPhase * 1.7)
-    + 0.04 * sin(5.0 * phi - vPhase);
+    + 0.115 * cos(2.0 * (phi - vPhase))
+    + 0.028 * sin(3.0 * phi + vPhase * 1.7);
 
   // cada faixa abre o seu próprio furo, sobre o tamanho sorteado da célula
   float raio = (uHole * (0.30 + 0.70 * uLive) + vCellBand * uHoleAmp) * vHoleScale * lobo;
@@ -320,15 +330,16 @@ void main() {
    *
    * O piso porque os lóbulos são multiplicativos: num furo pequeno o
    * harmônico pesa mais que o próprio raio e a forma degenera — deixa de
-   * ser um círculo deformado e vira um respingo. Abaixo deste piso não há
-   * pixels suficientes para a borda sequer se resolver.
+   * ser um círculo deformado e vira um respingo. Ele acompanha uLive para
+   * o silêncio continuar fechando a casca.
    *
-   * O teto porque, passando do raio da célula, as traves se rompem e a
-   * casca desmancha. As sementes ficam a ~0.476 rad de centro a centro
-   * (hexágonos de área 4π/64), então dois furos vizinhos no teto deixam
-   * uma trave de ~0.03 rad: no limite de romper, que é como a referência é.
+   * O teto é vRoom, calculado por célula: metade da distância até a
+   * vizinha mais próxima, menos a margem da trave. Um teto único para
+   * todas rompia a malha, porque a espiral de Fibonacci não espaça as
+   * sementes uniformemente e os pares mais apertados se encontravam.
    */
-  raio = clamp(raio, 0.075, 0.228);
+  float piso = uHoleMin * (0.45 + 0.55 * uLive);
+  raio = clamp(raio, piso, vRoom);
 
   // distância com sinal até a borda do furo: negativo é dentro
   float sinal = ang - raio;
@@ -344,14 +355,15 @@ void main() {
    * O deslocamento somado ao raio fica dentro do raio da célula, senão o
    * satélite invade a vizinha e come a trave entre as duas.
    */
-  float raioSat = max(0.042, raio * 0.42);
-  float dist = raio + raioSat + 0.028;   // encostado no furo principal
+  float raioSat = max(0.035, raio * 0.32);
+  float dist = raio + raioSat + 0.010;   // encostado no furo principal
 
-  // só cabe onde o furo principal é pequeno; num furo grande o satélite
-  // passaria da divisa e comeria a trave. Sai daí, de graça, o desenho da
-  // referência: cachos de miúdos onde os furos são pequenos, e furo grande
-  // sozinho no resto
-  bool cabe = (dist + raioSat) < 0.232;
+  /* Só cabe onde o furo principal é pequeno; num furo grande o satélite
+   * passaria da trave e a comeria. Como o furo segue a faixa daquela
+   * célula, quem ganha cacho são as faixas quietas — e sai daí, de graça,
+   * o desenho da referência: miúdos agrupados numas regiões, furo grande
+   * sozinho nas outras. */
+  bool cabe = (dist + raioSat) < vRoom;
 
   if (cabe && vPhase > 1.2) {
     float psi = vPhase * 2.1;
@@ -376,7 +388,8 @@ void main() {
    * o furo é grande, e o brilho saltaria contra a célula vizinha, que tem
    * outro raio — de novo o degrau serrilhado.
    */
-  float rimW = clamp((0.240 - raio) * 0.60, 0.006, 0.045);
+  // a folga até a trave é o que sobra de vRoom; o halo cabe nela
+  float rimW = clamp((vRoom - raio) * 0.60 + 0.006, 0.006, 0.045);
   float rim = 1.0 - smoothstep(0.0, rimW, sinal);
 
   float luz = max(0.0, dot(nrm, normalize(vec3(0.42, 0.78, 0.55))));
@@ -552,6 +565,7 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       // pele Hexcore
       uHole:    { value: 0.225 },
       uHoleAmp: { value: 0.050 },
+      uHoleMin: { value: 0.105 },
       uAura:    { value: reduced ? 0.55 : 1.0 },
       uPulse:   { value: 0 },
     }

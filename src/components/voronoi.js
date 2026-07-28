@@ -67,8 +67,35 @@ export function assignCells(geometry, seeds) {
 
   const plateCell = new Float32Array(n)
   const plateCenter = new Float32Array(n * 3)
+  const plateRoom = new Float32Array(n)
 
   const v = new THREE.Vector3()
+
+  /* Espaço disponível para o furo de cada célula.
+   *
+   * Um teto único para todas rompe a malha. A espiral de Fibonacci
+   * distribui bem, mas não uniformemente: algumas sementes ficam mais
+   * juntas que a média, e um teto calculado pela média deixa dois furos
+   * desses se encontrarem, comendo a trave entre eles.
+   *
+   * Aqui cada célula recebe metade da distância até a sua vizinha mais
+   * próxima, menos uma margem — que é exatamente a meia-trave. O furo
+   * chega até onde a geometria daquela célula permite, e nem um passo
+   * além: as células folgadas abrem mais, as apertadas abrem menos, e
+   * nenhuma rompe.
+   */
+  const MARGEM = 0.026
+  const espaco = new Float32Array(seeds.length)
+  for (let i = 0; i < seeds.length; i++) {
+    let maisPerto = -2
+    for (let j = 0; j < seeds.length; j++) {
+      if (i === j) continue
+      const d = seeds[i].dot(seeds[j])
+      if (d > maisPerto) maisPerto = d
+    }
+    const ang = Math.acos(Math.min(1, Math.max(-1, maisPerto)))
+    espaco[i] = Math.max(0.05, ang * 0.5 - MARGEM)
+  }
 
   /* Centro da célula por triângulo, não por vértice.
    *
@@ -104,6 +131,7 @@ export function assignCells(geometry, seeds) {
       plateCenter[(t + k) * 3] = c.x
       plateCenter[(t + k) * 3 + 1] = c.y
       plateCenter[(t + k) * 3 + 2] = c.z
+      plateRoom[t + k] = espaco[dono]
     }
   }
 
@@ -161,6 +189,7 @@ export function assignCells(geometry, seeds) {
   geometry.setAttribute('aWeightsB', new THREE.BufferAttribute(weightsB, 4))
   geometry.setAttribute('aPlate', new THREE.BufferAttribute(plateCell, 1))
   geometry.setAttribute('aCenter', new THREE.BufferAttribute(plateCenter, 3))
+  geometry.setAttribute('aRoom', new THREE.BufferAttribute(plateRoom, 1))
 }
 
 /**

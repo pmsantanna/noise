@@ -45,14 +45,16 @@ Holes that are all one size read as perforated sheet metal. Three things break t
 
 - **Size varies per cell**, from a low-frequency noise that groups neighbouring cells into a common regime plus a per-cell draw that scatters within the group. Noise alone gives soft blotches; the draw alone gives salt and pepper.
 - **A floor on the radius.** The lobes are multiplicative, so on a small hole the harmonic outweighs the radius itself and the shape stops being a deformed circle and becomes a splash — below that floor there aren't enough pixels for the rim to resolve at all.
-- **Shape is lobed**, three harmonics around the hole: one to stretch it along an axis, two to take the circularity off without making a star.
+- **Shape is lobed**, but almost entirely by the 2-fold harmonic, which is an ellipse: always convex, always round. A harmonic of order k draws a rounded k-sided polygon, and at any real amplitude the polygon shows up before the circle does — that is where the squarish holes were coming from. A 3-fold trace survives, just to take the perfection off.
 - **Satellites.** Each cell opens up to two smaller holes offset from its own, and how many it opens comes from its own draw — so some regions fill with small holes around a big one and others keep just the one.
 
 Two shading signals share the cell and must not share a varying. Hole size reads the hard per-cell band, since a hole is one thing with no gradient inside it. Shading has to read the smooth six-band field: `aCenter` is constant across a triangle, so the hard band jumps at cell borders, and driving brightness with it draws a serrated step across the sphere wherever a loud cell meets a quiet one.
 
-Seeds sit about 0.476 rad apart centre to centre — hexagons of area 4π/64 — so the half-distance is 0.238 and that is the whole budget. Holes run at roughly 0.21 typical against a 0.228 cap, which leaves struts of a few hundredths of a radian: thin, right at the edge of breaking, which is how the reference reads. The cap is what keeps it from actually falling apart.
+The ceiling on the radius is **per cell**, not one number for all of them. Seeds sit about 0.476 rad apart on average, but a Fibonacci spiral spaces them well rather than uniformly: some pairs sit closer than the average, and a ceiling computed from the average lets exactly those two holes meet and eat the strut between them. Each cell instead gets half the distance to its own nearest neighbour, minus a margin — which is precisely the half-strut. Roomy cells open wider, tight ones open less, and none of them break.
 
-The rim width shrinks with the strut rather than staying fixed. Fixed, a large hole would spill its glow past the border into a neighbour with a different radius, and the brightness would jump there — the same serrated step again.
+The rim width shrinks with that same headroom rather than staying fixed. Fixed, a large hole would spill its glow past the border into a neighbour with a different radius, and the brightness would jump there — the same serrated step again.
+
+Satellites only fit where the main hole is small, and since hole size follows the cell's own band, the cells that get clusters are the quiet frequencies. The reference's mix — small holes bunched in some regions, one large hole alone in others — falls out of that rather than being placed.
 
 ---
 
@@ -128,7 +130,8 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 | `uPeak` | `0.17` | A cubic term on top. It stays near zero until a band is genuinely loud, so the resting surface gets smoother while the peaks go higher — the two are not a trade-off |
 | `uBreath` | `0.10` | Background noise deformation, so the same track never draws the same shape twice. Gated by `uLive`, so it is absent in silence |
 | `uHole` | `0.225` | Hexcore: base hole radius in radians. Scaled by `uLive`, so the shell closes in silence |
-| `uHoleAmp` | `0.050` | Hexcore: how much a loud band widens its own hole. The result is clamped to 0.075–0.228 rad; the ceiling is what keeps the struts from breaking, the floor what keeps small holes from degenerating into splashes |
+| `uHoleAmp` | `0.050` | Hexcore: how much a loud band widens its own hole |
+| `uHoleMin` | `0.105` | Hexcore: floor on the radius, scaled by `uLive`. Below it the lobes outweigh the radius itself and the hole stops being a deformed circle. The ceiling is not a uniform here — it is `aRoom`, computed per cell |
 | `uAura` | `1.0` | Hexcore: overall aura brightness. Zero switches it off |
 | `uAlpha` | `0.82` | Overall opacity of the mesh |
 | `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |
