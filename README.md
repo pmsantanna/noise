@@ -27,6 +27,18 @@ The strip below the orb draws the same 64 bands. Bar 40 and cell 40 are the same
 
 ---
 
+## The Hexcore skin
+
+The hexagons come almost for free. Scatter N points on a sphere by Fibonacci spiral, take their Voronoi cells, and you get hexagons — with exactly twelve pentagons, which the topology of a sphere insists on, the same twelve you find on a football. The band layout was already built on those cells, so the plates and the frequencies are the same partition.
+
+A plate only reads as stone if every one of its vertices takes the same transform, so how far it lifts, how fast it spins and where it shrinks toward all depend on the cell centre alone, never on the vertex.
+
+The plates are their own geometry rather than a carve-up of the wireframe icosahedron. Marking each of that mesh's triangles with a cell does work — and it has to be per triangle, since a per-vertex mark drags the three corners of a border triangle toward different centres and stretches it across the gap, webbing the plates together instead of parting them. But then the plate's edge is the jagged outline of those triangles, and at Mini only four or five triangles span a cell radius, so the hexagon comes out as a serrated blob. A fan of six triangles around each seed gives an exact edge at any size, and drops the count from tens of thousands of triangles to 64 × 6.
+
+Plates are opaque and write depth, so they occlude the core themselves and it shows only through the seams. The rune glow is keyed to a radial coordinate that runs 1 at the plate centre to 0 at its rim.
+
+---
+
 ## Silence is a sphere
 
 Nothing deforms the orb unless the audio does. In silence every band is zero, the background noise is gated shut, and what is left is a plain sphere — measured at 0.2% deviation from a perfect circle across 180 radii. Put a track on and the same measurement goes to 2.2%, with the radius up 14%.
@@ -88,6 +100,9 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 | `uReact` | `0.19` | How hard a band pushes the surface out, linearly |
 | `uPeak` | `0.17` | A cubic term on top. It stays near zero until a band is genuinely loud, so the resting surface gets smoother while the peaks go higher — the two are not a trade-off |
 | `uBreath` | `0.10` | Background noise deformation, so the same track never draws the same shape twice. Gated by `uLive`, so it is absent in silence |
+| `uGap` | `0.115` | Hexcore: how far each plate shrinks toward its own centre, which is what opens the seams. Scaled by `uLive`, so the shell closes in silence |
+| `uLift` | `0.26` | Hexcore: how far a loud band pushes its plate off the shell |
+| `uSpin` | `0.10` | Hexcore: plate rotation about its own axis, rate and direction varying per plate |
 | `uAlpha` | `0.82` | Overall opacity of the mesh |
 | `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |
 | `uDeep` / `uBright` | from the theme | Ends of the spectrum gradient, set per frame rather than at mount |
@@ -122,6 +137,7 @@ Mesh density is not a constant — `detailFor()` in `Orb.jsx` derives it from ho
 The tray menu also has:
 
 - **Size** — *Mini* 160×190, *Small* 200×238, *Medium* 260×309, *Large* 320×380. Same proportions, so the orb keeps the same share of the window, and the mesh re-tessellates to hold its on-screen density. Resizing anchors the bottom-right corner, so the widget stays in its corner instead of walking out of it.
+- **Skin** — *Wireframe*, the mesh sphere, or *Hexcore*: the shell breaks into hexagonal stone plates that drift apart, spin in place, and let a lit core through the seams. Pair it with the *Arcane* theme for the canonical purple-and-gold. Closed and nearly unlit in silence; the plates part and the seams catch fire when a track plays.
 - **Theme** — *Aurora* (violet → cyan, the default), *Ember* (red → amber), *Moss* (green → lime), *Ice* (blue → near-white), and *Drift*, which rotates the hue continuously: a full turn takes about six minutes, slow enough that you notice it has moved rather than watching it move.
 - **Spectrum** — show or hide the strip under the orb.
 - **Mesh** — turn the orb off and keep only the strip. The window shrinks to fit it — around 60 px tall at Mini, 99 at Large — because an unshrunk window would leave a large transparent area that is invisible but still a drag region, so you would be grabbing the window out of thin air. The renderer measures that height rather than the main process guessing it: the chrome shrinks by media query, so the content height depends on the width in a way only the CSS knows.

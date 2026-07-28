@@ -32,6 +32,7 @@ export default function App() {
   const [spectrum, setSpectrum] = useState(true)
   const [mesh, setMesh] = useState(true)
   const [theme, setTheme] = useState(DEFAULT_THEME)
+  const [skin, setSkin] = useState('wire')
   const [dropping, setDropping] = useState(false)
   const [peak, setPeak] = useState(0)
   const dragDepth = useRef(0)
@@ -66,12 +67,16 @@ export default function App() {
       const escolhido = name.slice(6)
       if (THEMES[escolhido]) setTheme(escolhido)
     }
+    else if (name.startsWith('skin:')) {
+      const escolhida = name.slice(5)
+      if (escolhida === 'wire' || escolhida === 'hexcore') setSkin(escolhida)
+    }
   }), [captureSystem, stop, togglePin, toggleGhost])
 
   // o tray marca Pin, Ghost, Spectrum, Mesh e o tema a partir daqui
   useEffect(() => {
-    bridge.reportState({ listening: Boolean(source), pinned, ghost, spectrum, mesh, theme })
-  }, [source, pinned, ghost, spectrum, mesh, theme])
+    bridge.reportState({ listening: Boolean(source), pinned, ghost, spectrum, mesh, theme, skin })
+  }, [source, pinned, ghost, spectrum, mesh, theme, skin])
 
   /**
    * Quem lê o áudio a cada quadro é o loop do orbe. Sem ele montado
@@ -153,7 +158,7 @@ export default function App() {
         onDragLeave={onDragLeave}
         onDrop={onDrop}
       >
-        {mesh && <Orb sample={sample} bands={bands} theme={theme} className="orb" />}
+        {mesh && <Orb sample={sample} bands={bands} theme={theme} skin={skin} className="orb" />}
 
         {mesh && (idle || error) && (
           <p className="notice">

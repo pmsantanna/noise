@@ -30,7 +30,10 @@ const ui = {
   mesh: true,
   size: DEFAULT_SIZE,
   theme: 'aurora',
+  skin: 'wire',
 }
+
+const SKINS = { wire: 'Wireframe', hexcore: 'Hexcore' }
 
 /** Canto inferior direito do monitor onde o cursor está. */
 function cornerPosition() {
@@ -193,6 +196,15 @@ function trayMenu() {
       click: () => command('toggle-mesh'),
     },
     { type: 'separator' },
+    {
+      label: 'Skin',
+      submenu: Object.entries(SKINS).map(([name, label]) => ({
+        label,
+        type: 'radio',
+        checked: ui.skin === name,
+        click: () => command(`skin:${name}`),
+      })),
+    },
     {
       label: 'Theme',
       submenu: Object.entries(THEMES).map(([name, { label }]) => ({

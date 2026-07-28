@@ -19,6 +19,11 @@
     "deep": [0.31, 0.49, 0.839],
     "bright": [0.839, 0.949, 1.0]
   },
+  "arcane": {
+    "label": "Arcane",
+    "deep": [0.588, 0.208, 0.706],
+    "bright": [1.0, 0.788, 0.318]
+  },
   "drift": {
     "label": "Drift  (cycling)",
     "cycle": true
