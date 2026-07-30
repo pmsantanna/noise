@@ -213,7 +213,6 @@ varying vec3  vCenter;   // direção da semente dona
 varying float vBand;     // campo suave das seis faixas — sombreamento
 varying float vCellBand; // faixa dura da célula — só o tamanho do furo
 varying float vHoleScale;// tamanho próprio do furo desta célula
-varying float vCacho;    // 1 onde a célula faz cacho de miúdos
 varying float vRoom;     // até onde esta célula pode abrir sem romper
 varying float vPhase;    // orientação própria dos lóbulos
 varying float vSpike;    // proximidade da base de um espinho
@@ -323,24 +322,16 @@ void main() {
   float sorteio = fract(sin(dot(c, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
   float agrupa  = snoise(c * 1.35);
 
-  /* Região de furo grande, ou região de cacho.
+  /* Tamanho do furo: um só por célula, variando de forma contínua.
    *
-   * A tentativa anterior deixava o satélite caber só onde o furo saía
-   * pequeno por acaso. Com os furos rodando perto do teto, quase nunca
-   * cabia, e os cachos sumiram.
-   *
-   * Agora a escolha é explícita e vem do mesmo ruído que agrupa as
-   * células vizinhas: onde ele está baixo, a célula abre um furo miúdo e
-   * sobra espaço para os satélites; onde está alto, abre um furo grande e
-   * fica sozinha. O resultado é o da referência — bolsões de miudinhos
-   * entre os buracos grandes — em vez de miúdos espalhados ao acaso.
+   * Houve uma versão em que algumas células viravam "cacho" — um furo
+   * miúdo com três satélites em volta. Lia como um trevo repetido, e pior
+   * ainda porque as células de cacho batiam todas no piso do raio e saíam
+   * do mesmo tamanho: um motivo carimbado sobre a casca em vez de
+   * variação. A variação contínua abaixo, sem casos especiais, é mais
+   * parecida com a referência do que o desenho que eu tinha imposto.
    */
-  float cacho = smoothstep(0.10, -0.45, agrupa);
-  float grande = 0.92 + 0.20 * sorteio;
-  float miudo  = 0.24 + 0.10 * sorteio;
-
-  vHoleScale = mix(grande, miudo, cacho);
-  vCacho     = cacho;
+  vHoleScale = 0.66 + 0.28 * smoothstep(-0.7, 0.7, agrupa) + 0.14 * sorteio;
   vPhase     = sorteio * 6.2831853;
 
   vec4 mv = modelViewMatrix * vec4(pos, 1.0);
@@ -362,7 +353,6 @@ varying vec3  vCenter;
 varying float vBand;
 varying float vCellBand;
 varying float vHoleScale;
-varying float vCacho;
 varying float vRoom;
 varying float vSpike;
 varying float vPhase;
@@ -415,9 +405,7 @@ void main() {
    * todas rompia a malha, porque a espiral de Fibonacci não espaça as
    * sementes uniformemente e os pares mais apertados se encontravam.
    */
-  // o piso cede nas células de cacho: ali o furo central é miúdo de
-  // propósito, para sobrar trave entre ele e os satélites
-  float piso = uHoleMin * (0.45 + 0.55 * uLive) * mix(1.0, 0.55, vCacho);
+  float piso = uHoleMin * (0.45 + 0.55 * uLive);
   raio = clamp(raio, piso, vRoom);
 
   // o furo recua na base do espinho, senão a célula vizinha o rasgaria
@@ -425,44 +413,6 @@ void main() {
 
   // distância com sinal até a borda do furo: negativo é dentro
   float sinal = ang - raio;
-
-  /* Satélites.
-   *
-   * Um furo por célula distribui buracos regularmente demais. Na
-   * referência os furos vêm em cachos: um grande com miúdos em volta. Cada
-   * célula abre até dois furos menores, deslocados do centro, e quantos
-   * ela abre sai do seu próprio sorteio — então há regiões cheias de
-   * miúdos e regiões só com o furo grande.
-   *
-   * O deslocamento somado ao raio fica dentro do raio da célula, senão o
-   * satélite invade a vizinha e come a trave entre as duas.
-   */
-  /* Satélites: três em volta, só nas células de cacho.
-   *
-   * O tamanho e a distância saem do furo principal, que ali já é miúdo de
-   * propósito, então sempre sobra trave. Espalhados a 120° com a fase
-   * própria da célula, os cachos não saem todos com o mesmo desenho.
-   */
-  float raioSat = max(0.030, raio * 0.62) * vCacho;
-
-  /* A folga entre o furo central e os satélites é o ponto.
-   *
-   * Encostados, os dois viram um buraco só em forma de fechadura, que foi
-   * o que saiu na primeira tentativa. Com trave entre eles lê como o
-   * cacho da referência: furos distintos, perto uns dos outros.
-   */
-  float dist = raio + raioSat + 0.042;
-
-  if (vCacho > 0.15 && (dist + raioSat) < vRoom) {
-    for (int k = 0; k < 3; k++) {
-      // o terceiro só entra nos cachos mais cheios
-      if (k == 2 && vCacho < 0.55) break;
-      float psi = vPhase * 2.1 + float(k) * 2.0944;
-      vec3 sk = normalize(c * cos(dist) + (e1 * cos(psi) + e2 * sin(psi)) * sin(dist));
-      float rk = raioSat * (k == 1 ? 0.82 : 1.0);
-      sinal = min(sinal, acos(clamp(dot(d, sk), -1.0, 1.0)) - rk);
-    }
-  }
 
   if (sinal < 0.0) discard;
 
@@ -665,7 +615,7 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       // pele Hexcore
       uHole:    { value: 0.225 },
       uHoleAmp: { value: 0.050 },
-      uHoleMin: { value: 0.105 },
+      uHoleMin: { value: 0.125 },
       uSpike:    { value: eixoBico },
       uSpikeAmp: { value: new Array(SPIKES).fill(0) },
       uSpikeLen:  { value: reduced ? 0.40 : 0.78 },
