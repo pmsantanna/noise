@@ -46,7 +46,8 @@ Holes that are all one size read as perforated sheet metal. Three things break t
 - **Size varies per cell**, from a low-frequency noise that groups neighbouring cells into a common regime plus a per-cell draw that scatters within the group. Noise alone gives soft blotches; the draw alone gives salt and pepper.
 - **A floor on the radius.** The lobes are multiplicative, so on a small hole the harmonic outweighs the radius itself and the shape stops being a deformed circle and becomes a splash — below that floor there aren't enough pixels for the rim to resolve at all.
 - **Shape is lobed**, but almost entirely by the 2-fold harmonic, which is an ellipse: always convex, always round. A harmonic of order k draws a rounded k-sided polygon, and at any real amplitude the polygon shows up before the circle does — that is where the squarish holes were coming from. A 3-fold trace survives, just to take the perfection off.
-- **Satellites.** Each cell opens up to two smaller holes offset from its own, and how many it opens comes from its own draw — so some regions fill with small holes around a big one and others keep just the one.
+- **Clusters, decided by region.** The same low-frequency noise that groups cells also decides which kind they are: where it is low the cell opens a deliberately small hole and adds three satellites around it; where it is high it opens one big hole and stands alone. Whole pockets of small holes sit between the large ones, as in the reference. An earlier version let satellites in only where the main hole happened to come out small, and once holes started running near their ceiling that almost never happened — the clusters quietly disappeared.
+- **Gap between a hole and its satellites.** Touching, the two read as one keyhole-shaped opening. A strut between them is what makes it a cluster of distinct holes.
 
 Two shading signals share the cell and must not share a varying. Hole size reads the hard per-cell band, since a hole is one thing with no gradient inside it. Shading has to read the smooth six-band field: `aCenter` is constant across a triangle, so the hard band jumps at cell borders, and driving brightness with it draws a serrated step across the sphere wherever a loud cell meets a quiet one.
 
@@ -63,6 +64,18 @@ They grow from the **Voronoi vertices** — the points where three cells meet �
 Each vertex is the circumcenter of a Delaunay triangle, which falls out of a cross product: the vector perpendicular to the plane of three seeds is equidistant from all three on the sphere. It counts only if no other seed is nearer — that is what separates the Delaunay triangles from the rest. Brute force over the triples, once at mount.
 
 Which ones get a spike is decided farthest-point-first rather than at random, because Voronoi vertices come in tight triples and drawing randomly clumps them, leaving whole regions bare.
+
+### A membrane, not a ball with nails
+
+The reference is not a sphere with spikes stuck in it. It is a sheet pulled at points: every stretch of silhouette between two tips is **concave**. Reproducing that takes two things.
+
+Each tip pulls with a **wide** influence as well as a narrow one. The wide one reaches most of the way to the neighbouring tip, so the whole shell is dragged rather than just the immediate surroundings — that is what makes an arm instead of a pin.
+
+And what goes out has to come from somewhere. The shell shrinks globally in proportion to how far the tips are currently pulling, so the surface between two arms sinks instead of staying spherical. Without that term the silhouette stays convex everywhere and reads as a spiked ball no matter how long the spikes get.
+
+The core shrinks along with it. Otherwise the surface between arms dips below the core's radius and the light pokes out through the hollow.
+
+---
 
 The spike itself is two radii of influence from the same point. A narrow one, cubed, lifts the point: with a cubic falloff the tip closes in a cusp instead of a dome. A wider one is passed to the fragment shader to shrink the holes around the base — without it a neighbouring cell's hole eats the flank and the spike is born torn.
 

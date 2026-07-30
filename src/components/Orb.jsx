@@ -193,8 +193,12 @@ uniform float     uBreath;
 uniform float     uLive;
 uniform vec3      uSpike[SPIKES];
 uniform float     uSpikeAmp[SPIKES];  // estado da mola de cada ponta
-uniform float     uSpikeLen;   // altura do espinho, em unidades de raio
-uniform float     uSpikeW;     // meia-largura angular da base
+uniform float     uSpikeLen;   // altura da ponta
+uniform float     uSpikeW;     // meia-largura angular da ponta
+uniform float     uArmLen;     // altura da puxada larga que forma o braço
+uniform float     uArmW;       // meia-largura angular do braço
+uniform float     uShrink;     // o quanto a casca encolhe conforme as pontas sobem
+uniform float     uSpikeMean;  // média das pontas: quanto foi puxado no total
 
 attribute vec4  aCells;
 attribute vec4  aCellsB;
@@ -209,6 +213,7 @@ varying vec3  vCenter;   // direção da semente dona
 varying float vBand;     // campo suave das seis faixas — sombreamento
 varying float vCellBand; // faixa dura da célula — só o tamanho do furo
 varying float vHoleScale;// tamanho próprio do furo desta célula
+varying float vCacho;    // 1 onde a célula faz cacho de miúdos
 varying float vRoom;     // até onde esta célula pode abrir sem romper
 varying float vPhase;    // orientação própria dos lóbulos
 varying float vSpike;    // proximidade da base de um espinho
@@ -246,6 +251,19 @@ void main() {
    * para encolher os furos em volta — sem ela, o furo da célula vizinha
    * comeria a lateral do espinho e ele nasceria rasgado.
    */
+  /* Membrana, não esfera com pregos.
+   *
+   * Duas influências por ponta. A larga forma o braço: alcança quase até
+   * a ponta vizinha, então a casca inteira é puxada, não só a vizinhança
+   * imediata. A estreita, ao cubo, fecha o bico.
+   *
+   * E o volume tem de sair de algum lugar. uShrink encolhe a casca toda na
+   * proporção do que as pontas estão puxando, então a superfície entre
+   * dois braços afunda em vez de continuar esférica. É essa concavidade
+   * que faz a silhueta virar estrela em vez de bola espetada — na
+   * referência não há um único trecho convexo entre as pontas.
+   */
+  float braco = 0.0;
   float bico = 0.0;
   float base = 0.0;
   for (int i = 0; i < SPIKES; i++) {
@@ -253,16 +271,19 @@ void main() {
     float amp = uSpikeAmp[i];
     float a = acos(clamp(dot(n, s), -1.0, 1.0));
 
+    float l = max(0.0, 1.0 - a / uArmW);
+    braco = max(braco, l * l * amp);
+
     // esticando, afina; recolhendo, engrossa. É o que separa um jato de
     // líquido de um cone de borracha crescendo
     float w = uSpikeW * (1.0 - 0.34 * clamp(amp, 0.0, 1.0));
     float t = max(0.0, 1.0 - a / w);
-
     bico = max(bico, t * t * t * amp);
+
     base = max(base, max(0.0, 1.0 - a / (uSpikeW * 1.9)));
   }
 
-  float alturaBico = bico * uSpikeLen;
+  float alturaBico = braco * uArmLen + bico * uSpikeLen - uShrink * uSpikeMean;
 
   vec3  pos = n * (radius + breath * uBreath + push + alturaBico);
 
@@ -302,7 +323,24 @@ void main() {
   float sorteio = fract(sin(dot(c, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
   float agrupa  = snoise(c * 1.35);
 
-  vHoleScale = 0.55 + 0.40 * smoothstep(-0.7, 0.7, agrupa) + 0.16 * sorteio;
+  /* Região de furo grande, ou região de cacho.
+   *
+   * A tentativa anterior deixava o satélite caber só onde o furo saía
+   * pequeno por acaso. Com os furos rodando perto do teto, quase nunca
+   * cabia, e os cachos sumiram.
+   *
+   * Agora a escolha é explícita e vem do mesmo ruído que agrupa as
+   * células vizinhas: onde ele está baixo, a célula abre um furo miúdo e
+   * sobra espaço para os satélites; onde está alto, abre um furo grande e
+   * fica sozinha. O resultado é o da referência — bolsões de miudinhos
+   * entre os buracos grandes — em vez de miúdos espalhados ao acaso.
+   */
+  float cacho = smoothstep(0.10, -0.45, agrupa);
+  float grande = 0.92 + 0.20 * sorteio;
+  float miudo  = 0.24 + 0.10 * sorteio;
+
+  vHoleScale = mix(grande, miudo, cacho);
+  vCacho     = cacho;
   vPhase     = sorteio * 6.2831853;
 
   vec4 mv = modelViewMatrix * vec4(pos, 1.0);
@@ -324,6 +362,7 @@ varying vec3  vCenter;
 varying float vBand;
 varying float vCellBand;
 varying float vHoleScale;
+varying float vCacho;
 varying float vRoom;
 varying float vSpike;
 varying float vPhase;
@@ -376,7 +415,9 @@ void main() {
    * todas rompia a malha, porque a espiral de Fibonacci não espaça as
    * sementes uniformemente e os pares mais apertados se encontravam.
    */
-  float piso = uHoleMin * (0.45 + 0.55 * uLive);
+  // o piso cede nas células de cacho: ali o furo central é miúdo de
+  // propósito, para sobrar trave entre ele e os satélites
+  float piso = uHoleMin * (0.45 + 0.55 * uLive) * mix(1.0, 0.55, vCacho);
   raio = clamp(raio, piso, vRoom);
 
   // o furo recua na base do espinho, senão a célula vizinha o rasgaria
@@ -396,25 +437,31 @@ void main() {
    * O deslocamento somado ao raio fica dentro do raio da célula, senão o
    * satélite invade a vizinha e come a trave entre as duas.
    */
-  float raioSat = max(0.035, raio * 0.32);
-  float dist = raio + raioSat + 0.010;   // encostado no furo principal
+  /* Satélites: três em volta, só nas células de cacho.
+   *
+   * O tamanho e a distância saem do furo principal, que ali já é miúdo de
+   * propósito, então sempre sobra trave. Espalhados a 120° com a fase
+   * própria da célula, os cachos não saem todos com o mesmo desenho.
+   */
+  float raioSat = max(0.030, raio * 0.62) * vCacho;
 
-  /* Só cabe onde o furo principal é pequeno; num furo grande o satélite
-   * passaria da trave e a comeria. Como o furo segue a faixa daquela
-   * célula, quem ganha cacho são as faixas quietas — e sai daí, de graça,
-   * o desenho da referência: miúdos agrupados numas regiões, furo grande
-   * sozinho nas outras. */
-  bool cabe = (dist + raioSat) < vRoom;
+  /* A folga entre o furo central e os satélites é o ponto.
+   *
+   * Encostados, os dois viram um buraco só em forma de fechadura, que foi
+   * o que saiu na primeira tentativa. Com trave entre eles lê como o
+   * cacho da referência: furos distintos, perto uns dos outros.
+   */
+  float dist = raio + raioSat + 0.042;
 
-  if (cabe && vPhase > 1.2) {
-    float psi = vPhase * 2.1;
-    vec3 s1 = normalize(c * cos(dist) + (e1 * cos(psi) + e2 * sin(psi)) * sin(dist));
-    sinal = min(sinal, acos(clamp(dot(d, s1), -1.0, 1.0)) - raioSat);
-  }
-  if (cabe && vPhase > 3.4) {
-    float psi = vPhase * 2.1 + 2.35;
-    vec3 s2 = normalize(c * cos(dist) + (e1 * cos(psi) + e2 * sin(psi)) * sin(dist));
-    sinal = min(sinal, acos(clamp(dot(d, s2), -1.0, 1.0)) - raioSat * 0.82);
+  if (vCacho > 0.15 && (dist + raioSat) < vRoom) {
+    for (int k = 0; k < 3; k++) {
+      // o terceiro só entra nos cachos mais cheios
+      if (k == 2 && vCacho < 0.55) break;
+      float psi = vPhase * 2.1 + float(k) * 2.0944;
+      vec3 sk = normalize(c * cos(dist) + (e1 * cos(psi) + e2 * sin(psi)) * sin(dist));
+      float rk = raioSat * (k == 1 ? 0.82 : 1.0);
+      sinal = min(sinal, acos(clamp(dot(d, sk), -1.0, 1.0)) - rk);
+    }
   }
 
   if (sinal < 0.0) discard;
@@ -621,8 +668,12 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       uHoleMin: { value: 0.105 },
       uSpike:    { value: eixoBico },
       uSpikeAmp: { value: new Array(SPIKES).fill(0) },
-      uSpikeLen: { value: reduced ? 0.55 : 1.05 },
-      uSpikeW:   { value: 0.165 },
+      uSpikeLen:  { value: reduced ? 0.40 : 0.78 },
+      uSpikeW:    { value: 0.165 },
+      uArmLen:    { value: reduced ? 0.24 : 0.50 },
+      uArmW:      { value: 0.66 },
+      uShrink:    { value: reduced ? 0.18 : 0.38 },
+      uSpikeMean: { value: 0 },
       uAura:    { value: reduced ? 0.55 : 1.0 },
       uPulse:   { value: 0 },
     }
@@ -834,6 +885,7 @@ export default function Orb({ sample, bands, theme, skin, className }) {
        * não é propagação, é teletransporte.
        */
       bicoPrev.set(bicoLen)
+      let somaBico = 0
       for (let i = 0; i < SPIKES; i++) {
         const faixa = v[Math.min(bands.count - 1, Math.round(rig.band[i]))] || 0
         let acel = (faixa - bicoPrev[i]) * 0.115
@@ -841,6 +893,8 @@ export default function Orb({ sample, bands, theme, skin, className }) {
         bicoVel[i] = (bicoVel[i] + acel) * 0.905
         bicoLen[i] = Math.max(0, Math.min(1.7, bicoLen[i] + bicoVel[i]))
         shellU.uSpikeAmp.value[i] = 0.14 + bicoLen[i]
+
+        somaBico += bicoLen[i]
 
         // o eixo balança devagar: ponta de líquido não fica a prumo
         const b = eixoBico[i]
@@ -850,9 +904,13 @@ export default function Orb({ sample, bands, theme, skin, className }) {
          .normalize()
       }
 
+      // quanto a casca encolhe: o que sobe nas pontas sai daqui
+      const mediaBico = somaBico / SPIKES
+      shellU.uSpikeMean.value = mediaBico
+
       // o núcleo pulsa no grave e respira devagar quando não há nada tocando
       shellU.uPulse.value = m.bass * 0.9 + 0.06 * (1 + Math.sin(t * 0.9))
-      core.scale.setScalar(1 + m.bass * 0.10)
+      core.scale.setScalar(1 + m.bass * 0.10 - 0.26 * mediaBico)
 
       renderer.render(scene, camera)
       raf = requestAnimationFrame(tick)
