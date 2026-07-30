@@ -55,8 +55,6 @@ The ceiling on the radius is **per cell**, not one number for all of them. Seeds
 
 The rim width shrinks with that same headroom rather than staying fixed. Fixed, a large hole would spill its glow past the border into a neighbour with a different radius, and the brightness would jump there — the same serrated step again.
 
-Satellites only fit where the main hole is small, and since hole size follows the cell's own band, the cells that get clusters are the quiet frequencies. The reference's mix — small holes bunched in some regions, one large hole alone in others — falls out of that rather than being placed.
-
 ### Spikes
 
 They grow from the **Voronoi vertices** — the points where three cells meet — and that is not an aesthetic choice. A Voronoi vertex is by definition the point locally furthest from every seed: the middle of a three-strut junction, the thickest part of the lattice, and the only place guaranteed to be outside every hole. A spike planted anywhere else would come out of the inside of a hole.
