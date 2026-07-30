@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
-import { fibonacciSeeds, assignCells, createBandTexture } from './voronoi'
+import { fibonacciSeeds, assignCells, voronoiCorners, spreadPick, createBandTexture } from './voronoi'
 import { paletteAt } from '../themes'
 
 /* Ashima simplex noise 3D — só para a respiração de fundo */
@@ -179,7 +179,11 @@ void main() {
  * subdivisão der.
  * ------------------------------------------------------------------- */
 
+/** Quantos espinhos. Precisa casar com o tamanho do array de uniformes. */
+const SPIKES = 18
+
 const HEX_VERT = `
+#define SPIKES ${SPIKES}
 uniform float     uTime;
 uniform sampler2D uBands;
 uniform float     uCells;
@@ -187,6 +191,9 @@ uniform float     uReact;
 uniform float     uPeak;
 uniform float     uBreath;
 uniform float     uLive;
+uniform vec3      uSpike[SPIKES];
+uniform float     uSpikeLen;   // altura do espinho, em unidades de raio
+uniform float     uSpikeW;     // meia-largura angular da base
 
 attribute vec4  aCells;
 attribute vec4  aCellsB;
@@ -203,6 +210,7 @@ varying float vCellBand; // faixa dura da célula — só o tamanho do furo
 varying float vHoleScale;// tamanho próprio do furo desta célula
 varying float vRoom;     // até onde esta célula pode abrir sem romper
 varying float vPhase;    // orientação própria dos lóbulos
+varying float vSpike;    // proximidade da base de um espinho
 varying vec3  vNrm;
 varying vec3  vView;
 
@@ -228,8 +236,36 @@ void main() {
   float breath = (n1 * 0.80 + n2 * 0.20) * uLive;
 
   float push = amp * uReact + amp * amp * amp * uPeak;
-  vec3  pos = n * (radius + breath * uBreath + push);
 
+  /* Espinhos.
+   *
+   * Dois raios de influência a partir do mesmo ponto. O estreito, elevado
+   * ao cubo, é o que levanta o bico: com queda cúbica a ponta fecha em
+   * cúspide em vez de cúpula. O largo é uma máscara passada ao fragment
+   * para encolher os furos em volta — sem ela, o furo da célula vizinha
+   * comeria a lateral do espinho e ele nasceria rasgado.
+   */
+  float bico = 0.0;
+  float base = 0.0;
+  for (int i = 0; i < SPIKES; i++) {
+    vec3  s = uSpike[i];
+    float a = acos(clamp(dot(n, s), -1.0, 1.0));
+    float t = max(0.0, 1.0 - a / uSpikeW);
+
+    // comprimento próprio de cada espinho: todos iguais lê como coroa de
+    // brinquedo, e na referência eles variam bastante
+    float esc = 0.45 + 0.55 * fract(sin(dot(s, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+
+    bico = max(bico, t * t * t * esc);
+    base = max(base, max(0.0, 1.0 - a / (uSpikeW * 1.9)));
+  }
+
+  // um traço de espinho no silêncio, cheio com a música
+  float alturaBico = bico * uSpikeLen * (0.22 + 0.78 * uLive);
+
+  vec3  pos = n * (radius + breath * uBreath + push + alturaBico);
+
+  vSpike  = base;
   vDir    = n;
   vCenter = aCenter;
   vNrm    = normalize(normalMatrix * n);
@@ -288,6 +324,7 @@ varying float vBand;
 varying float vCellBand;
 varying float vHoleScale;
 varying float vRoom;
+varying float vSpike;
 varying float vPhase;
 varying vec3  vNrm;
 varying vec3  vView;
@@ -340,6 +377,9 @@ void main() {
    */
   float piso = uHoleMin * (0.45 + 0.55 * uLive);
   raio = clamp(raio, piso, vRoom);
+
+  // o furo recua na base do espinho, senão a célula vizinha o rasgaria
+  raio *= 1.0 - 0.95 * vSpike;
 
   // distância com sinal até a borda do furo: negativo é dentro
   float sinal = ang - raio;
@@ -399,7 +439,8 @@ void main() {
   vec3 iris = mix(uDeep, uBright, fres);
 
   vec3 cor = pedra
-           + iris * (fres * 0.42 + rim * (0.45 + uLive * 0.40) + vBand * 0.55);
+           + iris * (fres * 0.42 + rim * (0.45 + uLive * 0.40) + vBand * 0.55)
+           + uBright * vSpike * vSpike * (0.10 + uLive * 0.22);   // o bico acende
 
   // a face interna, vista pelos furos, recebe a luz do núcleo. Fica mais
   // clara que a trave — é isso que dá o contraste da referência, casca
@@ -544,6 +585,10 @@ export default function Orb({ sample, bands, theme, skin, className }) {
     mount.appendChild(renderer.domElement)
 
     const seeds = fibonacciSeeds(bands.count)
+
+    // os espinhos nascem nas junções de três células, o ponto da treliça
+    // mais distante de qualquer semente — e portanto fora de todo furo
+    const cantos = spreadPick(voronoiCorners(seeds), SPIKES)
     const { tex, data } = createBandTexture(bands.count)
 
     const shellU = {
@@ -566,6 +611,9 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       uHole:    { value: 0.225 },
       uHoleAmp: { value: 0.050 },
       uHoleMin: { value: 0.105 },
+      uSpike:    { value: Array.from({ length: SPIKES }, (_, i) => cantos[i % cantos.length].clone()) },
+      uSpikeLen: { value: reduced ? 0.55 : 1.05 },
+      uSpikeW:   { value: 0.165 },
       uAura:    { value: reduced ? 0.55 : 1.0 },
       uPulse:   { value: 0 },
     }
@@ -688,6 +736,9 @@ export default function Orb({ sample, bands, theme, skin, className }) {
     // desligar objetos, sem reconstruir nada
     const applySkin = () => {
       const hex = skinRef.current === 'hexcore'
+      // os espinhos passam do raio do orbe e sairiam pela borda da janela;
+      // a pele Hexcore precisa de mais campo de visão que a de arame
+      camera.position.z = hex ? 6.9 : 5.4
       if (shell) shell.visible = !hex
       if (depthPass) depthPass.visible = !hex
       if (plates) plates.visible = hex

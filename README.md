@@ -56,6 +56,18 @@ The rim width shrinks with that same headroom rather than staying fixed. Fixed, 
 
 Satellites only fit where the main hole is small, and since hole size follows the cell's own band, the cells that get clusters are the quiet frequencies. The reference's mix — small holes bunched in some regions, one large hole alone in others — falls out of that rather than being placed.
 
+### Spikes
+
+They grow from the **Voronoi vertices** — the points where three cells meet — and that is not an aesthetic choice. A Voronoi vertex is by definition the point locally furthest from every seed: the middle of a three-strut junction, the thickest part of the lattice, and the only place guaranteed to be outside every hole. A spike planted anywhere else would come out of the inside of a hole.
+
+Each vertex is the circumcenter of a Delaunay triangle, which falls out of a cross product: the vector perpendicular to the plane of three seeds is equidistant from all three on the sphere. It counts only if no other seed is nearer — that is what separates the Delaunay triangles from the rest. Brute force over the triples, once at mount.
+
+Which ones get a spike is decided farthest-point-first rather than at random, because Voronoi vertices come in tight triples and drawing randomly clumps them, leaving whole regions bare.
+
+The spike itself is two radii of influence from the same point. A narrow one, cubed, lifts the point: with a cubic falloff the tip closes in a cusp instead of a dome. A wider one is passed to the fragment shader to shrink the holes around the base — without it a neighbouring cell's hole eats the flank and the spike is born torn.
+
+The camera pulls back for this skin. Orb radius plus spike overruns the visible height at the wireframe's distance, and the tips were being cut off at the window edge.
+
 ---
 
 ## The aura

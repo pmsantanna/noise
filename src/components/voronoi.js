@@ -193,6 +193,84 @@ export function assignCells(geometry, seeds) {
 }
 
 /**
+ * Os vértices do diagrama de Voronoi: os pontos onde três células se
+ * encontram.
+ *
+ * É onde os espinhos nascem, e não por gosto. O vértice de Voronoi é, por
+ * definição, o ponto localmente mais distante de todas as sementes — o
+ * meio da junção de três traves, o lugar mais grosso da treliça e o único
+ * garantidamente fora de qualquer furo. Espinho posto em qualquer outro
+ * lugar sairia de dentro de um buraco.
+ *
+ * Cada vértice é o circuncentro de um triângulo de Delaunay, e sai do
+ * produto vetorial: o vetor perpendicular ao plano dos três é equidistante
+ * dos três na esfera. Vale se nenhuma outra semente estiver mais perto —
+ * é isso que separa os triângulos de Delaunay dos outros.
+ *
+ * Força bruta sobre as combinações. Com 64 sementes são 42 mil triplas, e
+ * roda uma vez na montagem.
+ */
+export function voronoiCorners(seeds) {
+  const cantos = []
+  const ab = new THREE.Vector3()
+  const ac = new THREE.Vector3()
+  const cc = new THREE.Vector3()
+
+  for (let i = 0; i < seeds.length; i++) {
+    for (let j = i + 1; j < seeds.length; j++) {
+      for (let k = j + 1; k < seeds.length; k++) {
+        ab.subVectors(seeds[j], seeds[i])
+        ac.subVectors(seeds[k], seeds[i])
+        cc.crossVectors(ab, ac)
+        if (cc.lengthSq() < 1e-12) continue
+        cc.normalize()
+
+        // dos dois polos do plano, o do lado dos três
+        if (cc.dot(seeds[i]) < 0) cc.negate()
+
+        const alcance = cc.dot(seeds[i])
+        let vazio = true
+        for (let m = 0; m < seeds.length; m++) {
+          if (m === i || m === j || m === k) continue
+          if (cc.dot(seeds[m]) > alcance + 1e-9) { vazio = false; break }
+        }
+        if (vazio) cantos.push(cc.clone())
+      }
+    }
+  }
+  return cantos
+}
+
+/**
+ * Escolhe `quantos` pontos bem espalhados entre os candidatos.
+ *
+ * Ponto mais distante primeiro: começa num e a cada passo pega o que está
+ * mais longe de tudo que já foi escolhido. Sorteio simples daria espinhos
+ * encostados uns nos outros e regiões inteiras pelados — os vértices de
+ * Voronoi vêm em trincas próximas, então sorteá-los cai nisso com
+ * facilidade.
+ */
+export function spreadPick(pontos, quantos) {
+  if (pontos.length <= quantos) return pontos.slice()
+
+  const escolhidos = [pontos[0]]
+  const dist = pontos.map((p) => p.dot(pontos[0]))
+
+  while (escolhidos.length < quantos) {
+    let melhor = 0
+    for (let i = 1; i < pontos.length; i++) {
+      if (dist[i] < dist[melhor]) melhor = i   // menor produto = mais longe
+    }
+    const novo = pontos[melhor]
+    escolhidos.push(novo)
+    for (let i = 0; i < pontos.length; i++) {
+      dist[i] = Math.max(dist[i], pontos[i].dot(novo))
+    }
+  }
+  return escolhidos
+}
+
+/**
  * Uma textura de N×1 pixels carrega as amplitudes para a GPU. É o caminho
  * mais portátil: array de uniforms com índice variável depende da versão
  * de GLSL, textura funciona em qualquer lugar.
