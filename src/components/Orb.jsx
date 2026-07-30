@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
-import { fibonacciSeeds, assignCells, voronoiCorners, spreadPick, createBandTexture } from './voronoi'
+import { fibonacciSeeds, assignCells, voronoiCorners, spreadPick, spikeRig, createBandTexture } from './voronoi'
 import { paletteAt } from '../themes'
 
 /* Ashima simplex noise 3D — só para a respiração de fundo */
@@ -192,6 +192,7 @@ uniform float     uPeak;
 uniform float     uBreath;
 uniform float     uLive;
 uniform vec3      uSpike[SPIKES];
+uniform float     uSpikeAmp[SPIKES];  // estado da mola de cada ponta
 uniform float     uSpikeLen;   // altura do espinho, em unidades de raio
 uniform float     uSpikeW;     // meia-largura angular da base
 
@@ -249,19 +250,19 @@ void main() {
   float base = 0.0;
   for (int i = 0; i < SPIKES; i++) {
     vec3  s = uSpike[i];
+    float amp = uSpikeAmp[i];
     float a = acos(clamp(dot(n, s), -1.0, 1.0));
-    float t = max(0.0, 1.0 - a / uSpikeW);
 
-    // comprimento próprio de cada espinho: todos iguais lê como coroa de
-    // brinquedo, e na referência eles variam bastante
-    float esc = 0.45 + 0.55 * fract(sin(dot(s, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+    // esticando, afina; recolhendo, engrossa. É o que separa um jato de
+    // líquido de um cone de borracha crescendo
+    float w = uSpikeW * (1.0 - 0.34 * clamp(amp, 0.0, 1.0));
+    float t = max(0.0, 1.0 - a / w);
 
-    bico = max(bico, t * t * t * esc);
+    bico = max(bico, t * t * t * amp);
     base = max(base, max(0.0, 1.0 - a / (uSpikeW * 1.9)));
   }
 
-  // um traço de espinho no silêncio, cheio com a música
-  float alturaBico = bico * uSpikeLen * (0.22 + 0.78 * uLive);
+  float alturaBico = bico * uSpikeLen;
 
   vec3  pos = n * (radius + breath * uBreath + push + alturaBico);
 
@@ -589,6 +590,13 @@ export default function Orb({ sample, bands, theme, skin, className }) {
     // os espinhos nascem nas junções de três células, o ponto da treliça
     // mais distante de qualquer semente — e portanto fora de todo furo
     const cantos = spreadPick(voronoiCorners(seeds), SPIKES)
+    const rig = spikeRig(cantos, seeds)
+
+    // estado da física de cada ponta: comprimento e velocidade
+    const bicoLen = new Float32Array(SPIKES)
+    const bicoVel = new Float32Array(SPIKES)
+    const bicoPrev = new Float32Array(SPIKES)
+    const eixoBico = cantos.map((c) => c.clone())
     const { tex, data } = createBandTexture(bands.count)
 
     const shellU = {
@@ -611,7 +619,8 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       uHole:    { value: 0.225 },
       uHoleAmp: { value: 0.050 },
       uHoleMin: { value: 0.105 },
-      uSpike:    { value: Array.from({ length: SPIKES }, (_, i) => cantos[i % cantos.length].clone()) },
+      uSpike:    { value: eixoBico },
+      uSpikeAmp: { value: new Array(SPIKES).fill(0) },
       uSpikeLen: { value: reduced ? 0.55 : 1.05 },
       uSpikeW:   { value: 0.165 },
       uAura:    { value: reduced ? 0.55 : 1.0 },
@@ -808,6 +817,38 @@ export default function Orb({ sample, bands, theme, skin, className }) {
         group.rotation.x += 0.0008 * push
       }
       group.scale.setScalar(1 + m.bass * 0.05)
+
+      /* Física das pontas: mola amortecida, acoplada às vizinhas.
+       *
+       * A mola sozinha já muda tudo — em vez de a ponta copiar a faixa
+       * quadro a quadro, ela é puxada para lá e chega com inércia, passa
+       * do ponto e volta. É o chicote de um jato de líquido, não uma
+       * barra crescendo.
+       *
+       * O acoplamento com as vizinhas é o que faz virar onda: uma mola
+       * puxada pela vizinha é a equação de onda discretizada, então uma
+       * batida numa ponta se propaga pela casca em vez de morrer onde
+       * nasceu. As vizinhas são lidas de uma cópia do quadro anterior —
+       * lendo o array vivo, as primeiras pontas já veriam o valor novo das
+       * outras e a perturbação atravessaria a esfera num quadro só, o que
+       * não é propagação, é teletransporte.
+       */
+      bicoPrev.set(bicoLen)
+      for (let i = 0; i < SPIKES; i++) {
+        const faixa = v[Math.min(bands.count - 1, Math.round(rig.band[i]))] || 0
+        let acel = (faixa - bicoPrev[i]) * 0.115
+        for (const j of rig.neighbours[i]) acel += (bicoPrev[j] - bicoPrev[i]) * 0.055
+        bicoVel[i] = (bicoVel[i] + acel) * 0.905
+        bicoLen[i] = Math.max(0, Math.min(1.7, bicoLen[i] + bicoVel[i]))
+        shellU.uSpikeAmp.value[i] = 0.14 + bicoLen[i]
+
+        // o eixo balança devagar: ponta de líquido não fica a prumo
+        const b = eixoBico[i]
+        b.copy(cantos[i])
+         .addScaledVector(rig.t1[i], 0.055 * Math.sin(t * 0.61 + i * 1.7))
+         .addScaledVector(rig.t2[i], 0.055 * Math.cos(t * 0.47 + i * 2.3))
+         .normalize()
+      }
 
       // o núcleo pulsa no grave e respira devagar quando não há nada tocando
       shellU.uPulse.value = m.bass * 0.9 + 0.06 * (1 + Math.sin(t * 0.9))

@@ -271,6 +271,57 @@ export function spreadPick(pontos, quantos) {
 }
 
 /**
+ * Prepara os espinhos para se comportarem como líquido.
+ *
+ * Para cada ponta devolve três coisas:
+ *
+ * - `band`: a faixa que ela escuta. As sementes estão ordenadas por
+ *   latitude, então o índice da célula já é a frequência; a ponta fica
+ *   entre três células e toma a média delas. É o mesmo mapa que rege a
+ *   superfície — grave embaixo, agudo em cima —, agora regendo as pontas.
+ *
+ * - `neighbours`: as pontas vizinhas. É por elas que a perturbação viaja:
+ *   acoplar cada ponta às vizinhas transforma um punhado de molas
+ *   independentes na equação de onda discretizada, e uma batida num ponto
+ *   se espalha pela casca em vez de ficar presa onde nasceu.
+ *
+ * - `t1`, `t2`: base tangente, para o eixo balançar sem sair da esfera.
+ */
+export function spikeRig(spikes, seeds, vizinhas = 3) {
+  const banda = new Float32Array(spikes.length)
+  const viz = []
+  const t1 = []
+  const t2 = []
+
+  for (let i = 0; i < spikes.length; i++) {
+    const s = spikes[i]
+
+    // três células mais próximas: a faixa da ponta é a média dos índices
+    const perto = seeds
+      .map((c, idx) => ({ idx, d: s.dot(c) }))
+      .sort((a, b) => b.d - a.d)
+      .slice(0, 3)
+    banda[i] = perto.reduce((soma, p) => soma + p.idx, 0) / perto.length
+
+    const outras = spikes
+      .map((p, idx) => ({ idx, d: s.dot(p) }))
+      .filter((p) => p.idx !== i)
+      .sort((a, b) => b.d - a.d)
+      .slice(0, vizinhas)
+    viz.push(outras.map((p) => p.idx))
+
+    const eixo = Math.abs(s.y) < 0.9
+      ? new THREE.Vector3(0, 1, 0)
+      : new THREE.Vector3(1, 0, 0)
+    const a = new THREE.Vector3().crossVectors(eixo, s).normalize()
+    t1.push(a)
+    t2.push(new THREE.Vector3().crossVectors(s, a).normalize())
+  }
+
+  return { band: banda, neighbours: viz, t1, t2 }
+}
+
+/**
  * Uma textura de N×1 pixels carrega as amplitudes para a GPU. É o caminho
  * mais portátil: array de uniforms com índice variável depende da versão
  * de GLSL, textura funciona em qualquer lugar.

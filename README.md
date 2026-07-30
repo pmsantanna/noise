@@ -66,6 +66,16 @@ Which ones get a spike is decided farthest-point-first rather than at random, be
 
 The spike itself is two radii of influence from the same point. A narrow one, cubed, lifts the point: with a cubic falloff the tip closes in a cusp instead of a dome. A wider one is passed to the fragment shader to shrink the holes around the base — without it a neighbouring cell's hole eats the flank and the spike is born torn.
 
+**Each spike listens to its own band.** Seeds are sorted by latitude, so a cell's index *is* its frequency; a spike sits between three cells and takes their mean. The same map that governs the surface — bass low, treble high — governs the tips.
+
+**And it is a spring, not a follower.** The length is integrated rather than assigned: a damped oscillator pulled toward the band, so it arrives with inertia, overshoots and comes back. That alone is the difference between a whip of liquid and a bar getting longer.
+
+**Coupled to its neighbours, the springs become a wave.** A spring pulled by its neighbour is the discretised wave equation, so a hit on one tip travels across the shell instead of dying where it landed. Measured by striking a single tip in silence: the neighbour peaks 3 frames later, a distant tip 12 frames later, each weaker than the last.
+
+Neighbours are read from a copy of the previous frame. Reading the live array, the tips updated first would already see the others' new values and a disturbance would cross the sphere in a single frame — which is not propagation, it is teleportation.
+
+The tip thins as it extends and thickens as it retracts, which is what separates a jet from a rubber cone, and the axis sways on a slow cycle so it does not stand perfectly plumb.
+
 The camera pulls back for this skin. Orb radius plus spike overruns the visible height at the wireframe's distance, and the tips were being cut off at the window edge.
 
 ---
