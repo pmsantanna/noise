@@ -78,13 +78,13 @@ export function assignCells(geometry, seeds) {
    * juntas que a média, e um teto calculado pela média deixa dois furos
    * desses se encontrarem, comendo a trave entre eles.
    *
-   * Aqui cada célula recebe metade da distância até a sua vizinha mais
-   * próxima, menos uma margem — que é exatamente a meia-trave. O furo
-   * chega até onde a geometria daquela célula permite, e nem um passo
-   * além: as células folgadas abrem mais, as apertadas abrem menos, e
-   * nenhuma rompe.
+   * Aqui cada célula guarda metade da distância até a sua vizinha mais
+   * próxima. É o limite absoluto: dois furos vizinhos nesse raio se
+   * encostam exatamente no meio do caminho. A meia-trave que se quer
+   * deixar é subtraída no shader, e não aqui, porque cada pele quer uma
+   * espessura diferente — a Hexcore quer trave visível, a Sigil quer
+   * quase nada.
    */
-  const MARGEM = 0.026
   const espaco = new Float32Array(seeds.length)
   for (let i = 0; i < seeds.length; i++) {
     let maisPerto = -2
@@ -94,7 +94,7 @@ export function assignCells(geometry, seeds) {
       if (d > maisPerto) maisPerto = d
     }
     const ang = Math.acos(Math.min(1, Math.max(-1, maisPerto)))
-    espaco[i] = Math.max(0.05, ang * 0.5 - MARGEM)
+    espaco[i] = ang * 0.5
   }
 
   /* Centro da célula por triângulo, não por vértice.

@@ -69,7 +69,7 @@ export default function App() {
     }
     else if (name.startsWith('skin:')) {
       const escolhida = name.slice(5)
-      if (escolhida === 'wire' || escolhida === 'hexcore') setSkin(escolhida)
+      if (['wire', 'hexcore', 'sigil'].includes(escolhida)) setSkin(escolhida)
     }
   }), [captureSystem, stop, togglePin, toggleGhost])
 

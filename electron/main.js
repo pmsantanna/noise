@@ -33,7 +33,7 @@ const ui = {
   skin: 'wire',
 }
 
-const SKINS = { wire: 'Wireframe', hexcore: 'Hexcore' }
+const SKINS = { wire: 'Wireframe', hexcore: 'Hexcore', sigil: 'Sigil  (chrome)' }
 
 /** Canto inferior direito do monitor onde o cursor está. */
 function cornerPosition() {

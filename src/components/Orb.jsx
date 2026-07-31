@@ -347,6 +347,7 @@ uniform float uLive;
 uniform float uHole;     // raio do furo em repouso, em radianos
 uniform float uHoleAmp;  // o quanto a faixa abre mais
 uniform float uHoleMin;  // piso, para o furo não degenerar
+uniform float uStrut;    // meia-espessura da trave entre dois furos
 
 varying vec3  vDir;
 varying vec3  vCenter;
@@ -405,8 +406,12 @@ void main() {
    * todas rompia a malha, porque a espiral de Fibonacci não espaça as
    * sementes uniformemente e os pares mais apertados se encontravam.
    */
+  // vRoom é o limite absoluto — onde dois furos vizinhos se encostam.
+  // uStrut recua dali para deixar a trave da espessura que a pele quer.
+  float teto = max(0.045, vRoom - uStrut);
+
   float piso = uHoleMin * (0.45 + 0.55 * uLive);
-  raio = clamp(raio, piso, vRoom);
+  raio = clamp(raio, piso, teto);
 
   // o furo recua na base do espinho, senão a célula vizinha o rasgaria
   raio *= 1.0 - 0.95 * vSpike;
@@ -427,7 +432,7 @@ void main() {
    * outro raio — de novo o degrau serrilhado.
    */
   // a folga até a trave é o que sobra de vRoom; o halo cabe nela
-  float rimW = clamp((vRoom - raio) * 0.60 + 0.006, 0.006, 0.045);
+  float rimW = clamp((teto - raio) * 0.60 + 0.006, 0.006, 0.045);
   float rim = 1.0 - smoothstep(0.0, rimW, sinal);
 
   float luz = max(0.0, dot(nrm, normalize(vec3(0.42, 0.78, 0.55))));
@@ -444,6 +449,108 @@ void main() {
   // clara que a trave — é isso que dá o contraste da referência, casca
   // escura com luz atravessando
   if (!gl_FrontFacing) cor += uBright * (0.10 + vBand * 0.30);
+
+  gl_FragColor = vec4(cor, 1.0);
+}
+`
+
+/* ---------------------------------------------------------------------
+ * Pele Sigil: cybersigilismo, cromo líquido.
+ *
+ * A estrutura é a mesma da Hexcore — o palpite do pedido estava certo. O
+ * que muda são dois limiares e o material.
+ *
+ * A trave recua quase até o limite absoluto, então sobram nervuras finas
+ * em vez de casca perfurada; e as pontas ficam bem mais longas e bem mais
+ * estreitas, que é a agulha do cybersigilismo em vez do espinho de ouriço.
+ *
+ * O material não tem cor própria. Cromo é quase todo reflexo, então em vez
+ * de iluminar a superfície, reflete-se um ambiente inventado: claro em
+ * cima, escuro embaixo, com uma banda dura no horizonte. É essa banda que
+ * dá a leitura de metal polido — sem ela o material lê como plástico
+ * cinzento, por mais especular que esteja.
+ * ------------------------------------------------------------------- */
+
+const SIGIL_FRAG = `
+uniform vec3  uDeep;
+uniform vec3  uBright;
+uniform float uLive;
+uniform float uHole;
+uniform float uHoleAmp;
+uniform float uHoleMin;
+uniform float uStrut;
+uniform float uTint;     // quanto do tema entra no cromo
+
+varying vec3  vDir;
+varying vec3  vCenter;
+varying float vBand;
+varying float vCellBand;
+varying float vHoleScale;
+varying float vRoom;
+varying float vSpike;
+varying float vPhase;
+varying vec3  vNrm;
+varying vec3  vView;
+
+void main() {
+  vec3 c = normalize(vCenter);
+  vec3 d = normalize(vDir);
+
+  float ang = acos(clamp(dot(d, c), -1.0, 1.0));
+
+  vec3  cima = abs(c.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3  e1 = normalize(cross(cima, c));
+  vec3  e2 = cross(c, e1);
+  vec3  t  = d - c * dot(d, c);
+  float phi = atan(dot(t, e2), dot(t, e1));
+
+  float lobo = 1.0
+    + 0.115 * cos(2.0 * (phi - vPhase))
+    + 0.028 * sin(3.0 * phi + vPhase * 1.7);
+
+  float raio = (uHole * (0.30 + 0.70 * uLive) + vCellBand * uHoleAmp) * vHoleScale * lobo;
+  float teto = max(0.045, vRoom - uStrut);
+  float piso = uHoleMin * (0.45 + 0.55 * uLive);
+  raio = clamp(raio, piso, teto);
+  raio *= 1.0 - 0.95 * vSpike;
+
+  if (ang < raio) discard;
+
+  vec3  nrm = normalize(vNrm) * (gl_FrontFacing ? 1.0 : -1.0);
+  vec3  vis = normalize(vView);
+  vec3  r = reflect(-vis, nrm);
+  float fres = pow(1.0 - abs(dot(vis, nrm)), 2.6);
+
+  /* Ambiente inventado, refletido.
+   *
+   * Céu claro em cima, chão escuro embaixo, e uma banda estreita e dura no
+   * horizonte. A banda é o que faz o olho ler cromo: metal polido devolve
+   * a linha do horizonte como um corte nítido, e é esse corte percorrendo
+   * a superfície que denuncia o material.
+   */
+  float ceu = smoothstep(-0.25, 0.70, r.y);
+  float alto = pow(max(0.0, r.y), 6.0);
+  float horizonte = 1.0 - smoothstep(0.0, 0.075, abs(r.y));
+
+  float metal = 0.045 + ceu * 0.62 + alto * 0.45 + horizonte * 0.75;
+
+  // duas luzes duras, como num estúdio
+  metal += pow(max(0.0, dot(r, normalize(vec3( 0.45, 0.72, 0.52)))), 90.0) * 1.5;
+  metal += pow(max(0.0, dot(r, normalize(vec3(-0.60, 0.20, 0.40)))), 60.0) * 0.8;
+
+  metal += fres * 0.55;
+
+  // a nervura acende na aresta do furo: é a quina viva do metal
+  float rimW = clamp((teto - raio) * 0.60 + 0.006, 0.006, 0.045);
+  float rim = 1.0 - smoothstep(0.0, rimW, ang - raio);
+  metal += rim * 0.55;
+
+  // o interior visto pelos furos é o mesmo metal, só mais fundo
+  if (!gl_FrontFacing) metal *= 0.42;
+
+  // cromo é acromático; o tema entra só como um véu, para os temas ainda
+  // significarem algo sem virar plástico colorido
+  vec3 cor = mix(vec3(metal), mix(uDeep, uBright, clamp(metal, 0.0, 1.0)) * metal, uTint);
 
   gl_FragColor = vec4(cor, 1.0);
 }
@@ -616,6 +723,8 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       uHole:    { value: 0.225 },
       uHoleAmp: { value: 0.050 },
       uHoleMin: { value: 0.125 },
+      uStrut:   { value: 0.026 },
+      uTint:    { value: 0.0 },
       uSpike:    { value: eixoBico },
       uSpikeAmp: { value: new Array(SPIKES).fill(0) },
       uSpikeLen:  { value: reduced ? 0.40 : 0.78 },
@@ -699,6 +808,15 @@ export default function Orb({ sample, bands, theme, skin, className }) {
      * e somava sobre ele, lavando a casca de branco. Na fila opaca, com
      * renderOrder -1, ela pinta o fundo antes e o orbe a cobre.
      */
+    const sigilMat = new THREE.ShaderMaterial({
+      uniforms: shellU,
+      vertexShader: HEX_VERT,
+      fragmentShader: SIGIL_FRAG,
+      side: THREE.DoubleSide,
+      depthWrite: true,
+      depthTest: true,
+    })
+
     const auraMat = new THREE.ShaderMaterial({
       uniforms: shellU,
       vertexShader: AURA_VERT,
@@ -721,12 +839,13 @@ export default function Orb({ sample, bands, theme, skin, className }) {
     let shell = null
     let depthPass = null
     let plates = null
+    let sigil = null
     let detail = 0
 
     const buildGeometry = (next) => {
       detail = next
       if (shell) {
-        group.remove(shell, depthPass, plates)
+        group.remove(shell, depthPass, plates, sigil)
         geo.dispose()
       }
       // detail é subdivisão linear: 20·(detail+1)² triângulos
@@ -736,24 +855,63 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       depthPass = new THREE.Mesh(geo, depthMat)
       shell = new THREE.Mesh(geo, shellMat)
       plates = new THREE.Mesh(geo, hexMat)   // a casca furada, mesma malha
+      sigil = new THREE.Mesh(geo, sigilMat)  // idem, com material de cromo
       depthPass.renderOrder = 0   // profundidade antes das linhas
       shell.renderOrder = 1
-      group.add(depthPass, shell, plates)
+      group.add(depthPass, shell, plates, sigil)
       applySkin()
     }
 
-    // as duas peles dividem geometria e uniformes; trocar é só ligar e
-    // desligar objetos, sem reconstruir nada
+    /* As três peles dividem geometria, vertex shader e uniformes.
+     *
+     * Trocar é ligar e desligar objetos e reescrever alguns números — nada
+     * de reconstruir cena nem remalhar. Os ajustes ficam aqui em vez de
+     * espalhados porque a diferença entre Hexcore e Sigil é literalmente
+     * esta tabela: mesma estrutura, outros limiares.
+     */
+    const AJUSTES = {
+      hexcore: {
+        uStrut: 0.026, uHole: 0.225, uHoleAmp: 0.050, uHoleMin: 0.125,
+        uSpikeLen: reduced ? 0.40 : 0.78, uSpikeW: 0.165,
+        uArmLen: reduced ? 0.24 : 0.50, uArmW: 0.66,
+        uShrink: reduced ? 0.18 : 0.38, uTint: 0.0,
+      },
+      sigil: {
+        /* Trave quase no limite absoluto: sobra nervura, não casca furada.
+         *
+         * E o piso do furo sobe muito, quase até o teto. Na Hexcore o
+         * tamanho do furo é o que responde à música; aqui não pode ser —
+         * uma faixa quieta deixaria a nervura grossa e o desenho perderia
+         * a assinatura. A treliça fica fina o tempo todo e quem responde
+         * ao som são as agulhas.
+         */
+        uStrut: 0.006, uHole: 0.300, uHoleAmp: 0.025, uHoleMin: 0.190,
+        // agulha, não espinho: bem mais longa, no limite do que a
+        // subdivisão consegue resolver de estreita
+        uSpikeLen: reduced ? 0.80 : 1.60, uSpikeW: 0.082,
+        uArmLen: reduced ? 0.28 : 0.58, uArmW: 0.72,
+        uShrink: reduced ? 0.20 : 0.42, uTint: 0.18,
+      },
+    }
+
     const applySkin = () => {
-      const hex = skinRef.current === 'hexcore'
-      // os espinhos passam do raio do orbe e sairiam pela borda da janela;
-      // a pele Hexcore precisa de mais campo de visão que a de arame
-      camera.position.z = hex ? 6.9 : 5.4
-      if (shell) shell.visible = !hex
-      if (depthPass) depthPass.visible = !hex
+      const nome = skinRef.current
+      const hex = nome === 'hexcore'
+      const sig = nome === 'sigil'
+
+      // as pontas passam do raio do orbe e sairiam pela borda da janela;
+      // a agulha da Sigil é mais longa ainda que o espinho da Hexcore
+      camera.position.z = sig ? 8.2 : hex ? 6.9 : 5.4
+
+      if (shell) shell.visible = !hex && !sig
+      if (depthPass) depthPass.visible = !hex && !sig
       if (plates) plates.visible = hex
-      core.visible = hex
-      aura.visible = hex
+      if (sigil) sigil.visible = sig
+      core.visible = hex          // cromo não tem miolo aceso
+      aura.visible = hex          // nem halo: a referência é contraste seco
+
+      const ajuste = AJUSTES[nome]
+      if (ajuste) for (const k in ajuste) shellU[k].value = ajuste[k]
     }
 
     applySkinRef.current = applySkin
@@ -877,6 +1035,7 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       shellMat.dispose()
       depthMat.dispose()
       hexMat.dispose()
+      sigilMat.dispose()
       auraMat.dispose()
       coreMat.dispose()
       renderer.dispose()

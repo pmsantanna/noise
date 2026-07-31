@@ -91,6 +91,22 @@ The camera pulls back for this skin. Orb radius plus spike overruns the visible 
 
 ---
 
+## The Sigil skin
+
+Cybersigilism, in chrome. The structure needed no new geometry — it is the Hexcore mesh, the same vertex shader, the same holes and tips. What changes is two thresholds and the material.
+
+**The strut retreats almost to the absolute limit.** `aRoom` stores half the distance to a cell's nearest neighbour — the point where two holes would touch — and each skin subtracts its own half-strut from it. Hexcore leaves a visible rib; Sigil leaves almost nothing, so what is left reads as sinew rather than perforated shell.
+
+**The hole floor rises nearly to the ceiling.** In Hexcore the hole size is what answers the music; here it cannot be. A quiet band would leave a thick rib and the drawing would lose its signature, so the lattice stays thin at all times and the needles carry the response instead.
+
+**The tips are needles.** Longer, and as narrow as the subdivision can still resolve — past that the point falls between vertices and comes out faceted.
+
+The material has no colour of its own. Chrome is almost entirely reflection, so rather than lighting the surface it reflects an invented environment: bright above, dark below, and a hard narrow band at the horizon. That band is what sells it — polished metal returns the horizon line as a clean cut, and it is that cut sweeping across the surface that reads as metal. Without it the material looks like grey plastic no matter how specular it gets.
+
+The theme survives as a faint veil over the chrome — enough that Drift still does something, not enough to turn it into coloured plastic. No core, no aura: the references are dry contrast.
+
+---
+
 ## The aura
 
 Not glowing geometry — a flat quad behind the orb. A halo built from a luminous shell would have to be larger than the orb, and it would show through the holes, giving away the fake sphere.
@@ -200,7 +216,7 @@ Mesh density is not a constant — `detailFor()` in `Orb.jsx` derives it from ho
 The tray menu also has:
 
 - **Size** — *Mini* 160×190, *Small* 200×238, *Medium* 260×309, *Large* 320×380. Same proportions, so the orb keeps the same share of the window, and the mesh re-tessellates to hold its on-screen density. Resizing anchors the bottom-right corner, so the widget stays in its corner instead of walking out of it.
-- **Skin** — *Wireframe*, the mesh sphere, or *Hexcore*: a continuous shell with holes opened through it, a lit core behind them, iridescent rims and an aura around it. Pair it with the *Arcane* theme for the canonical purple-and-gold. In silence the holes close to pinholes and the shell reads as solid; a track opens them, each one sized by its own band.
+- **Skin** — *Wireframe*, the mesh sphere; *Hexcore*, a continuous shell with holes opened through it, a lit core behind them, iridescent rims and an aura; or *Sigil*, the same structure in chrome with the ribs pulled thin and the tips drawn out into needles. Pair it with the *Arcane* theme for the canonical purple-and-gold. In silence the holes close to pinholes and the shell reads as solid; a track opens them, each one sized by its own band.
 - **Theme** — *Aurora* (violet → cyan, the default), *Ember* (red → amber), *Moss* (green → lime), *Ice* (blue → near-white), and *Drift*, which rotates the hue continuously: a full turn takes about six minutes, slow enough that you notice it has moved rather than watching it move.
 - **Spectrum** — show or hide the strip under the orb.
 - **Mesh** — turn the orb off and keep only the strip. The window shrinks to fit it — around 60 px tall at Mini, 99 at Large — because an unshrunk window would leave a large transparent area that is invisible but still a drag region, so you would be grabbing the window out of thin air. The renderer measures that height rather than the main process guessing it: the chrome shrinks by media query, so the content height depends on the width in a way only the CSS knows.
