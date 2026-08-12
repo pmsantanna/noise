@@ -161,7 +161,17 @@ body {
 }
 .lyr-aviso .btn { -webkit-app-region: no-drag; flex: 0 0 auto; padding: 6px 14px; }
 .lyr-faixa { color: var(--mercury); }
-.lyr-erro { color: #d4756a; letter-spacing: 0.1em; text-transform: none; }
+/* mensagem de falha crua, do jeito que a rede devolveu: vem longa e com
+   pontuação estranha, então quebra em qualquer lugar em vez de vazar */
+.lyr-erro {
+  color: #d4756a;
+  font-size: 8px;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 
 /* nos tamanhos menores a moldura encolhe junto — com o espaçamento de
    letra do tamanho grande, quatro botões não cabem em 200 px */

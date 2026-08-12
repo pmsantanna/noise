@@ -65,13 +65,17 @@ export default function Lyrics({ estado, className }) {
   }
 
   const status = (estado && estado.status) || 'desconectado'
+  // o motivo pode vir de dois lados: do botão daqui, ou do laço de consulta
+  // lá no processo principal. Os dois contam a mesma coisa e ocupam o mesmo
+  // lugar; o mais recente é o que vale
+  const motivo = erro || (estado && estado.erro) || null
 
   if (status === 'desconectado') {
     return (
       <div className={`${className} lyr-aviso`}>
         <p>Connect Spotify to follow along.</p>
         <button className="btn" onClick={conectar}>Connect</button>
-        {erro && <p className="lyr-erro">{erro}</p>}
+        {motivo && <p className="lyr-erro">{motivo}</p>}
       </div>
     )
   }
@@ -92,6 +96,7 @@ export default function Lyrics({ estado, className }) {
           <p className="lyr-faixa">{estado.track.title} — {estado.track.artist}</p>
         )}
         <p>{recado || 'No lyrics.'}</p>
+        {motivo && <p className="lyr-erro">{motivo}</p>}
       </div>
     )
   }

@@ -125,6 +125,8 @@ And drift. The renderer is handed the lines once plus an anchor — position and
 
 Coverage is community-sourced, so some tracks have plain lyrics with no timings and some have none. Both say so rather than guessing.
 
+**Both halves talk to the network through `net.fetch`, not the global `fetch`.** Node's `fetch` — undici — carries its own network stack: it does not read the system proxy and it trusts only the certificate list compiled into Node. Behind a corporate proxy, or with antivirus that opens TLS to inspect it, every request dies before it leaves, always with the same words: `fetch failed`, undici's generic `TypeError` for a connection that never happened, with the actual reason buried in `cause`. `net.fetch` goes out through Chromium — same proxy the embedded browser uses, same trust roots as the operating system, which is where the intercepting certificate was installed in the first place. The two stacks fail for opposite reasons, so the other one stands as fallback and a failure that takes both reports both. And what surfaces in the window is the flattened `cause` chain — `ENOTFOUND`, `ECONNREFUSED`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE` — plus the body of any HTTP error, because Spotify puts the reason there and a bare `400` does not distinguish a stale grant from a wrong Client ID.
+
 ---
 
 ## The aura

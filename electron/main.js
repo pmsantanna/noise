@@ -67,15 +67,19 @@ function enviarLetra(payload) {
 
 async function checarLetra() {
   let atual = null
+  // o motivo da falha sobe junto: quem está olhando é a janelinha, não o
+  // console, e "não respondeu" sem motivo não dá o que fazer a respeito
+  let falha = null
   try {
     atual = await spotify.nowPlaying()
-  } catch {
+  } catch (e) {
     atual = null
+    falha = String((e && e.message) || e)
   }
 
   if (!atual) {
     faixaAtual = null
-    enviarLetra({ status: spotify.connected() ? 'erro' : 'desconectado' })
+    enviarLetra({ status: spotify.connected() ? 'erro' : 'desconectado', erro: falha })
     return INTERVALO_PARADO
   }
 
@@ -100,8 +104,12 @@ async function checarLetra() {
           lines: r.lines,
           status: r.lines.length ? 'ok' : (r.plain ? 'sem-sincronia' : 'nao-encontrada'),
         })
-      } catch {
-        letraCache.set(t.id, { lines: [], status: 'erro-letra' })
+      } catch (e) {
+        letraCache.set(t.id, {
+          lines: [],
+          status: 'erro-letra',
+          erro: String((e && e.message) || e),
+        })
       }
     }
   }
@@ -109,6 +117,7 @@ async function checarLetra() {
   const cache = letraCache.get(t.id) || { lines: [], status: 'buscando' }
   enviarLetra({
     status: cache.status,
+    erro: cache.erro || null,
     track: t,
     lines: cache.lines,
     progressMs: atual.progressMs,

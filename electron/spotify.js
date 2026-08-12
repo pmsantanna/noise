@@ -17,6 +17,7 @@ const http = require('http')
 const fs = require('fs')
 const path = require('path')
 const { shell, app } = require('electron')
+const { buscar, detalhe } = require('./rede')
 
 const PORTA = 8888
 const REDIRECT = `http://127.0.0.1:${PORTA}/callback`
@@ -105,7 +106,12 @@ function authorize() {
         responder('Pronto. Pode fechar esta aba e voltar ao Ruído.')
         servidor.close(); resolve(true)
       } catch (e) {
-        responder('Falhou ao trocar o código.')
+        // o motivo vai para a aba também: quem está olhando é esta página,
+        // não a janela do app, e um "falhou" sem motivo não dá o que fazer
+        const razao = String((e && e.message) || e)
+        responder(`Falhou ao trocar o código.<br><br><code style="opacity:.7">${
+          razao.replace(/[<&]/g, (c) => (c === '<' ? '&lt;' : '&amp;'))
+        }</code>`)
         servidor.close(); reject(e)
       }
     })
@@ -130,7 +136,7 @@ function authorize() {
 }
 
 async function trocarCodigo(code, verifier, id) {
-  const resp = await fetch('https://accounts.spotify.com/api/token', {
+  const resp = await buscar('https://accounts.spotify.com/api/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -141,7 +147,7 @@ async function trocarCodigo(code, verifier, id) {
       code_verifier: verifier,
     }),
   })
-  if (!resp.ok) throw new Error(`token ${resp.status}`)
+  if (!resp.ok) throw new Error(`token ${resp.status}${await detalhe(resp)}`)
   const d = await resp.json()
   estado = {
     accessToken: d.access_token,
@@ -155,7 +161,7 @@ async function renovar() {
   const id = clientId()
   if (!id || !estado || !estado.refreshToken) return false
 
-  const resp = await fetch('https://accounts.spotify.com/api/token', {
+  const resp = await buscar('https://accounts.spotify.com/api/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -164,6 +170,13 @@ async function renovar() {
       client_id: id,
     }),
   })
+  // 400 com invalid_grant é autorização revogada: o refresh não volta a
+  // valer sozinho, então some com ele e a tela pede para conectar de novo
+  if (resp.status === 400) {
+    estado = null
+    guardar()
+    return false
+  }
   if (!resp.ok) return false
 
   const d = await resp.json()
@@ -191,7 +204,7 @@ async function nowPlaying() {
     if (!(await renovar())) return null
   }
 
-  const resp = await fetch(
+  const resp = await buscar(
     'https://api.spotify.com/v1/me/player/currently-playing?additional_types=track',
     { headers: { Authorization: `Bearer ${estado.accessToken}` } }
   )

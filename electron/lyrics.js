@@ -10,6 +10,8 @@
  * de quem consome.
  */
 
+const { buscar } = require('./rede')
+
 const AGENTE = 'ruido/2.0 (https://github.com/pmsantanna/noise)'
 const BASE = 'https://lrclib.net/api'
 
@@ -133,7 +135,7 @@ function pickBest(resultados, alvo) {
 }
 
 async function pedir(url) {
-  const resp = await fetch(url, { headers: { 'User-Agent': AGENTE } })
+  const resp = await buscar(url, { headers: { 'User-Agent': AGENTE } })
   if (resp.status === 404) return null
   if (!resp.ok) throw new Error(`LRCLIB ${resp.status}`)
   return resp.json()
