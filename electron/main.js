@@ -16,6 +16,8 @@ const DEFAULT_SIZE = 'large'
 // A mesma lista que o renderer usa. Em JSON justamente para caber nos dois
 // lados: aqui é CommonJS e não dá para importar o módulo ES de src/.
 const THEMES = require('../shared/themes.json')
+const spotify = require('./spotify')
+const { fetchLyrics } = require('./lyrics')
 
 let win = null
 let tray = null
@@ -33,7 +35,104 @@ const ui = {
   skin: 'wire',
 }
 
-const SKINS = { wire: 'Wireframe', hexcore: 'Hexcore', sigil: 'Sigil  (chrome)' }
+const SKINS = {
+  wire: 'Wireframe',
+  hexcore: 'Hexcore',
+  sigil: 'Sigil  (chrome)',
+  lyrics: 'Lyrics  (Spotify)',
+}
+
+/* ---------------------------------------------------------------------
+ * Letra sincronizada.
+ *
+ * O renderer não pergunta a posição sessenta vezes por segundo — recebe as
+ * linhas uma vez e uma âncora (posição + instante da leitura) e toca o
+ * próprio relógio a partir dali. A consulta ao Spotify só reancora.
+ *
+ * Reancorar importa porque relógio local escorrega, e porque pausa e busca
+ * mudam a posição sem aviso; sem a consulta periódica a letra seguiria
+ * correndo com a música parada.
+ * ------------------------------------------------------------------- */
+
+const INTERVALO_TOCANDO = 3000
+const INTERVALO_PARADO = 8000
+
+let relogioLetra = null
+let faixaAtual = null
+let letraCache = new Map()
+
+function enviarLetra(payload) {
+  if (win && !win.isDestroyed()) win.webContents.send('lyrics:state', payload)
+}
+
+async function checarLetra() {
+  let atual = null
+  try {
+    atual = await spotify.nowPlaying()
+  } catch {
+    atual = null
+  }
+
+  if (!atual) {
+    faixaAtual = null
+    enviarLetra({ status: spotify.connected() ? 'erro' : 'desconectado' })
+    return INTERVALO_PARADO
+  }
+
+  if (!atual.track) {
+    faixaAtual = null
+    enviarLetra({ status: 'parado' })
+    return INTERVALO_PARADO
+  }
+
+  const t = atual.track
+  const mudou = !faixaAtual || faixaAtual !== t.id
+
+  if (mudou) {
+    faixaAtual = t.id
+    if (!letraCache.has(t.id)) {
+      // marca antes de buscar: sem isso, duas consultas seguidas na mesma
+      // faixa disparam duas buscas antes de a primeira responder
+      letraCache.set(t.id, { lines: [], status: 'buscando' })
+      try {
+        const r = await fetchLyrics(t)
+        letraCache.set(t.id, {
+          lines: r.lines,
+          status: r.lines.length ? 'ok' : (r.plain ? 'sem-sincronia' : 'nao-encontrada'),
+        })
+      } catch {
+        letraCache.set(t.id, { lines: [], status: 'erro-letra' })
+      }
+    }
+  }
+
+  const cache = letraCache.get(t.id) || { lines: [], status: 'buscando' }
+  enviarLetra({
+    status: cache.status,
+    track: t,
+    lines: cache.lines,
+    progressMs: atual.progressMs,
+    at: atual.at,
+    playing: atual.playing,
+  })
+
+  return atual.playing ? INTERVALO_TOCANDO : INTERVALO_PARADO
+}
+
+function ligarLetra() {
+  if (relogioLetra) return
+  const rodar = async () => {
+    const espera = await checarLetra()
+    if (relogioLetra) relogioLetra = setTimeout(rodar, espera)
+  }
+  relogioLetra = setTimeout(rodar, 0)
+}
+
+function desligarLetra() {
+  if (relogioLetra) clearTimeout(relogioLetra)
+  relogioLetra = null
+  faixaAtual = null
+}
 
 /** Canto inferior direito do monitor onde o cursor está. */
 function cornerPosition() {
@@ -224,6 +323,12 @@ function trayMenu() {
       })),
     },
     { type: 'separator' },
+    {
+      label: spotify.connected() ? 'Spotify connected' : 'Connect Spotify…',
+      enabled: !spotify.connected(),
+      click: () => command('spotify:connect'),
+    },
+    { type: 'separator' },
     { label: 'Show', click: () => { win ? win.show() : createWindow() } },
     { label: 'Hide', click: () => win && win.hide() },
     {
@@ -277,7 +382,28 @@ ipcMain.handle('platform', () => process.platform)
 ipcMain.on('ui:state', (_e, state) => {
   Object.assign(ui, state)
   refreshTray()
+  // o loop só roda enquanto a pele de letra está à vista: sem isso o app
+  // ficaria consultando o Spotify de minuto a minuto sem ninguém olhando
+  if (ui.skin === 'lyrics' && ui.mesh) ligarLetra()
+  else desligarLetra()
 })
+
+ipcMain.handle('spotify:connect', async () => {
+  try {
+    await spotify.authorize()
+    if (ui.skin === 'lyrics') { desligarLetra(); ligarLetra() }
+    refreshTray()
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, erro: String(e.message || e) }
+  }
+})
+
+ipcMain.handle('spotify:status', () => ({
+  connected: spotify.connected(),
+  temClientId: Boolean(spotify.clientId()),
+  redirect: spotify.REDIRECT,
+}))
 
 ipcMain.on('ui:height', (_e, px) => applyHeight(px))
 

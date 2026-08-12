@@ -18,4 +18,13 @@ contextBridge.exposeInMainWorld('ruido', {
 
   /** Altura medida do conteúdo; 0 devolve a altura cheia do tamanho. */
   setHeight: (px) => ipcRenderer.send('ui:height', px),
+
+  /** Letra sincronizada: estado vindo do processo principal. */
+  onLyrics: (fn) => {
+    const handler = (_e, payload) => fn(payload)
+    ipcRenderer.on('lyrics:state', handler)
+    return () => ipcRenderer.removeListener('lyrics:state', handler)
+  },
+  connectSpotify: () => ipcRenderer.invoke('spotify:connect'),
+  spotifyStatus: () => ipcRenderer.invoke('spotify:status'),
 })

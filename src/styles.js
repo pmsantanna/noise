@@ -112,6 +112,57 @@ body {
 }
 .notice em { font-style: normal; color: var(--mercury); }
 
+/* letra: rola no lugar do orbe e da tira */
+.lyr {
+  -webkit-app-region: drag;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 16px;
+  scrollbar-width: none;
+}
+.lyr::-webkit-scrollbar { display: none; }
+
+.lyr-linha {
+  font-size: 11px;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--ash);
+  opacity: 0.45;
+  transition: opacity 0.25s ease, color 0.25s ease;
+}
+.lyr-ativa {
+  color: var(--mercury);
+  opacity: 1;
+  font-weight: 400;
+}
+.lyr-vazia { opacity: 0; }
+
+.lyr-aviso {
+  -webkit-app-region: drag;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 22px;
+  text-align: center;
+  font-size: 9.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ash);
+}
+.lyr-aviso .btn { -webkit-app-region: no-drag; flex: 0 0 auto; padding: 6px 14px; }
+.lyr-faixa { color: var(--mercury); }
+.lyr-erro { color: #d4756a; letter-spacing: 0.1em; text-transform: none; }
+
 /* nos tamanhos menores a moldura encolhe junto — com o espaçamento de
    letra do tamanho grande, quatro botões não cabem em 200 px */
 @media (max-width: 289px) {
@@ -120,6 +171,9 @@ body {
   .controls { gap: 3px; padding: 8px 9px 10px; }
   .btn      { font-size: 7.5px; letter-spacing: 0.1em; padding: 5px 0; }
   .notice   { font-size: 8.5px; padding: 0 24px; line-height: 1.8; }
+  .lyr      { padding: 8px 12px; gap: 4px; }
+  .lyr-linha { font-size: 9.5px; }
+  .lyr-aviso { font-size: 8.5px; padding: 0 14px; }
 }
 
 @media (max-width: 229px) {
@@ -139,6 +193,9 @@ body {
   .controls     { gap: 2px; padding: 5px 5px 6px; }
   .btn          { font-size: 6px; letter-spacing: 0; padding: 4px 0; }
   .notice       { font-size: 7px; padding: 0 10px; line-height: 1.65; }
+  .lyr          { padding: 6px 9px; gap: 3px; }
+  .lyr-linha    { font-size: 8px; line-height: 1.35; }
+  .lyr-aviso    { font-size: 7px; padding: 0 9px; gap: 7px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

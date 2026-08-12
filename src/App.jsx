@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Orb from './components/Orb'
 import Spectrum from './components/Spectrum'
+import Lyrics from './components/Lyrics'
 import useAnalyser from './audio/useAnalyser'
 import { DEFAULT_THEME, THEMES } from './themes'
 import css from './styles'
@@ -13,6 +14,13 @@ const bridge = window.ruido ?? {
   hide: async () => {},
   reportState: () => {},
   setHeight: () => {},
+  // fora do Electron não há processo principal empurrando letra; o mesmo
+  // caminho de evento dos comandos deixa a tela dirigível para conferência
+  onLyrics: (fn) => {
+    const handler = (e) => fn(e.detail)
+    window.addEventListener('ruido:lyrics', handler)
+    return () => window.removeEventListener('ruido:lyrics', handler)
+  },
   onCommand: (fn) => {
     const handler = (e) => fn(e.detail)
     window.addEventListener('ruido:command', handler)
@@ -33,6 +41,7 @@ export default function App() {
   const [mesh, setMesh] = useState(true)
   const [theme, setTheme] = useState(DEFAULT_THEME)
   const [skin, setSkin] = useState('wire')
+  const [letra, setLetra] = useState(null)
   const [dropping, setDropping] = useState(false)
   const [peak, setPeak] = useState(0)
   const dragDepth = useRef(0)
@@ -67,9 +76,10 @@ export default function App() {
       const escolhido = name.slice(6)
       if (THEMES[escolhido]) setTheme(escolhido)
     }
+    else if (name === 'spotify:connect') window.ruido?.connectSpotify?.()
     else if (name.startsWith('skin:')) {
       const escolhida = name.slice(5)
-      if (['wire', 'hexcore', 'sigil'].includes(escolhida)) setSkin(escolhida)
+      if (['wire', 'hexcore', 'sigil', 'lyrics'].includes(escolhida)) setSkin(escolhida)
     }
   }), [captureSystem, stop, togglePin, toggleGhost])
 
@@ -77,6 +87,9 @@ export default function App() {
   useEffect(() => {
     bridge.reportState({ listening: Boolean(source), pinned, ghost, spectrum, mesh, theme, skin })
   }, [source, pinned, ghost, spectrum, mesh, theme, skin])
+
+  // estado da letra, empurrado pelo processo principal
+  useEffect(() => bridge.onLyrics(setLetra), [])
 
   /**
    * Quem lê o áudio a cada quadro é o loop do orbe. Sem ele montado
@@ -158,9 +171,11 @@ export default function App() {
         onDragLeave={onDragLeave}
         onDrop={onDrop}
       >
-        {mesh && <Orb sample={sample} bands={bands} theme={theme} skin={skin} className="orb" />}
+        {mesh && skin === 'lyrics'
+          ? <Lyrics estado={letra} className="orb" />
+          : mesh && <Orb sample={sample} bands={bands} theme={theme} skin={skin} className="orb" />}
 
-        {mesh && (idle || error) && (
+        {mesh && skin !== 'lyrics' && (idle || error) && (
           <p className="notice">
             {error
               ? error
@@ -173,7 +188,9 @@ export default function App() {
           <span className="hz">{peak ? `${peak} Hz` : '—'}</span>
         </div>
 
-        {spectrum && <Spectrum bands={bands} theme={theme} className="spectrum" />}
+        {spectrum && skin !== 'lyrics' && (
+          <Spectrum bands={bands} theme={theme} className="spectrum" />
+        )}
 
         <div className="controls">
           {source ? (

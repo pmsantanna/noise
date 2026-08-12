@@ -107,6 +107,26 @@ The theme survives as a faint veil over the chrome — enough that Drift still d
 
 ---
 
+## The Lyrics skin
+
+The orb area is given over to the words of whatever Spotify is playing, scrolling in time with it.
+
+**Identifying the track is the easy half.** Spotify has an official, free endpoint for it — `/v1/me/player/currently-playing` — and it returns `progress_ms` alongside the track, which is exactly the clock the timing needs. Without an official source the alternative would be recognising the audio through the microphone, which is a different problem entirely.
+
+Authorisation is Authorization Code + PKCE, which exists precisely for apps that run on the user's own machine: no client secret, because a secret shipped inside an installed app is not a secret. The consent page opens in the system browser rather than an Electron window — that is where the person is already signed in, and where they can see the address bar and check they are typing a password into Spotify's domain and not into a screen this app drew.
+
+The Client ID comes from the user, not from the code: each person registers their own app in Spotify's dashboard. A shared ID would put everyone on one quota and let any one of them get it revoked for all.
+
+**Lyrics come from LRCLIB.** Chosen for being genuinely open — no key, no signup, and it returns LRC with timestamps, which is what synchronisation needs. Musixmatch, the one Spotify itself uses, gives only an excerpt on its free tier and forbids synced display.
+
+**The genuinely hard parts are the other two.** Matching a Spotify track to an LRCLIB entry: the same recording is catalogued with different suffixes — remaster, anniversary edition, "feat." in the title instead of the artist field — so titles are stripped of all that before comparing. Duration is the strongest signal by far, and by a wide margin: spelling varies between catalogues, but the same recording runs the same length in both. Anything off by more than five seconds is a different recording — live, extended, radio edit — and its timings are useless no matter how well the title matches.
+
+And drift. The renderer is handed the lines once plus an anchor — position and the instant it was read — and runs its own clock from there; asking Spotify for the position at frame rate would blow the quota and still be worse, because the reply arrives after a variable network delay. Each subsequent poll only re-anchors, which is what corrects local drift and, more importantly, what notices a pause or a seek. Without re-anchoring the words keep rolling over stopped music.
+
+Coverage is community-sourced, so some tracks have plain lyrics with no timings and some have none. Both say so rather than guessing.
+
+---
+
 ## The aura
 
 Not glowing geometry — a flat quad behind the orb. A halo built from a luminous shell would have to be larger than the orb, and it would show through the holes, giving away the fake sphere.
@@ -216,7 +236,7 @@ Mesh density is not a constant — `detailFor()` in `Orb.jsx` derives it from ho
 The tray menu also has:
 
 - **Size** — *Mini* 160×190, *Small* 200×238, *Medium* 260×309, *Large* 320×380. Same proportions, so the orb keeps the same share of the window, and the mesh re-tessellates to hold its on-screen density. Resizing anchors the bottom-right corner, so the widget stays in its corner instead of walking out of it.
-- **Skin** — *Wireframe*, the mesh sphere; *Hexcore*, a continuous shell with holes opened through it, a lit core behind them, iridescent rims and an aura; or *Sigil*, the same structure in chrome with the ribs pulled thin and the tips drawn out into needles. Pair it with the *Arcane* theme for the canonical purple-and-gold. In silence the holes close to pinholes and the shell reads as solid; a track opens them, each one sized by its own band.
+- **Skin** — *Lyrics*, which replaces the orb and the strip with the words of whatever Spotify is playing; *Wireframe*, the mesh sphere; *Hexcore*, a continuous shell with holes opened through it, a lit core behind them, iridescent rims and an aura; or *Sigil*, the same structure in chrome with the ribs pulled thin and the tips drawn out into needles. Pair it with the *Arcane* theme for the canonical purple-and-gold. In silence the holes close to pinholes and the shell reads as solid; a track opens them, each one sized by its own band.
 - **Theme** — *Aurora* (violet → cyan, the default), *Ember* (red → amber), *Moss* (green → lime), *Ice* (blue → near-white), and *Drift*, which rotates the hue continuously: a full turn takes about six minutes, slow enough that you notice it has moved rather than watching it move.
 - **Spectrum** — show or hide the strip under the orb.
 - **Mesh** — turn the orb off and keep only the strip. The window shrinks to fit it — around 60 px tall at Mini, 99 at Large — because an unshrunk window would leave a large transparent area that is invisible but still a drag region, so you would be grabbing the window out of thin air. The renderer measures that height rather than the main process guessing it: the chrome shrinks by media query, so the content height depends on the width in a way only the CSS knows.
