@@ -116,6 +116,12 @@ function parecido(a, b) {
 function pickBest(resultados, alvo) {
   if (!Array.isArray(resultados)) return null
 
+  // a fonte local nem sempre sabe a duração — o SMTC do Windows só a
+  // publica se o aplicativo preencheu a linha do tempo. Sem ela o filtro
+  // de duração reprovaria todo mundo, então ele sai e a exigência de
+  // semelhança sobe para compensar o critério que se perdeu
+  const temDuracao = Number(alvo.durationMs) > 0
+
   const pontuados = resultados
     .filter((r) => r && r.syncedLyrics)
     .map((r) => {
@@ -127,11 +133,11 @@ function pickBest(resultados, alvo) {
              + parecido(r.artistName, alvo.artist) * 0.4,
       }
     })
-    .filter((p) => p.dur <= 5)
+    .filter((p) => !temDuracao || p.dur <= 5)
     .sort((a, b) => (b.score - a.score) || (a.dur - b.dur))
 
   const melhor = pontuados[0]
-  return melhor && melhor.score > 0.55 ? melhor.r : null
+  return melhor && melhor.score > (temDuracao ? 0.55 : 0.85) ? melhor.r : null
 }
 
 async function pedir(url) {
@@ -154,8 +160,10 @@ async function fetchLyrics({ title, artist, album, durationMs }) {
     track_name: title,
     artist_name: artist,
     album_name: album || '',
-    duration: String(Math.round(durationMs / 1000)),
   })
+  // duração zero não é duração: mandada assim, a consulta exata erraria
+  // por definição em vez de simplesmente não ser levada em conta
+  if (Number(durationMs) > 0) q.set('duration', String(Math.round(durationMs / 1000)))
 
   const exato = await pedir(`${BASE}/get?${q}`)
   if (exato && exato.syncedLyrics) {

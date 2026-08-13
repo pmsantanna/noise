@@ -96,6 +96,12 @@ export default function Lyrics({ estado, className }) {
           <p className="lyr-faixa">{estado.track.title} — {estado.track.artist}</p>
         )}
         <p>{recado || 'No lyrics.'}</p>
+        {/* com o leitor local de pé ninguém precisa autorizar nada, mas o
+            Spotify pode estar tocando em outro aparelho — então o convite
+            continua à mão em vez de sumir por completo */}
+        {estado && estado.conectado === false && (
+          <button className="btn" onClick={conectar}>Connect Spotify</button>
+        )}
         {motivo && <p className="lyr-erro">{motivo}</p>}
       </div>
     )

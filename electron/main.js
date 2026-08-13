@@ -17,6 +17,7 @@ const DEFAULT_SIZE = 'large'
 // lados: aqui é CommonJS e não dá para importar o módulo ES de src/.
 const THEMES = require('../shared/themes.json')
 const spotify = require('./spotify')
+const desktop = require('./desktop')
 const { fetchLyrics } = require('./lyrics')
 
 let win = null
@@ -70,22 +71,43 @@ async function checarLetra() {
   // o motivo da falha sobe junto: quem está olhando é a janelinha, não o
   // console, e "não respondeu" sem motivo não dá o que fazer a respeito
   let falha = null
+
+  /* A fonte local primeiro.
+   *
+   * Ela não precisa de autorização, não tem cota, não passa pela rede e —
+   * o que motivou tudo isto — enxerga o aplicativo de desktop, que é
+   * justamente o que o Spotify Connect costuma não publicar. A API fica
+   * para o resto: Linux, ou o Spotify tocando em outro aparelho. */
   try {
-    atual = await spotify.nowPlaying()
-  } catch (e) {
-    atual = null
-    falha = String((e && e.message) || e)
+    atual = await desktop.nowPlaying()
+  } catch { /* sem fonte local: segue para a API */ }
+
+  if (!atual) {
+    try {
+      atual = await spotify.nowPlaying()
+    } catch (e) {
+      falha = String((e && e.message) || e)
+    }
   }
 
   if (!atual) {
     faixaAtual = null
-    enviarLetra({ status: spotify.connected() ? 'erro' : 'desconectado', erro: falha })
+    // com fonte local de pé, silêncio é silêncio — não faz sentido mandar
+    // autorizar quem não precisa de autorização nenhuma
+    const status = desktop.disponivel() ? 'parado'
+      : spotify.connected() ? 'erro'
+      : 'desconectado'
+    enviarLetra({
+      status,
+      erro: falha || desktop.motivo(),
+      conectado: spotify.connected(),
+    })
     return INTERVALO_PARADO
   }
 
   if (!atual.track) {
     faixaAtual = null
-    enviarLetra({ status: 'parado' })
+    enviarLetra({ status: 'parado', conectado: spotify.connected() })
     return INTERVALO_PARADO
   }
 
@@ -118,6 +140,8 @@ async function checarLetra() {
   enviarLetra({
     status: cache.status,
     erro: cache.erro || null,
+    conectado: spotify.connected(),
+    fonte: atual.fonte || 'api',
     track: t,
     lines: cache.lines,
     progressMs: atual.progressMs,
@@ -141,6 +165,9 @@ function desligarLetra() {
   if (relogioLetra) clearTimeout(relogioLetra)
   relogioLetra = null
   faixaAtual = null
+  // o leitor local do Windows é um processo de verdade: fechar a pele tem
+  // que fechar ele junto, senão sobra um PowerShell rodando à toa
+  desktop.parar()
 }
 
 /** Canto inferior direito do monitor onde o cursor está. */
@@ -430,3 +457,7 @@ app.whenReady().then(() => {
 
 // fica vivo na bandeja mesmo sem janela
 app.on('window-all-closed', (e) => { e.preventDefault?.() })
+
+// o leitor local é um processo filho: sair sem matá-lo deixaria um
+// PowerShell órfão imprimindo em ninguém
+app.on('before-quit', () => desktop.parar())
