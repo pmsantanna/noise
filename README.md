@@ -103,7 +103,15 @@ Cybersigilism, in chrome. The structure needed no new geometry — it is the Hex
 
 The material has no colour of its own. Chrome is almost entirely reflection, so rather than lighting the surface it reflects an invented environment: bright above, dark below, and a hard narrow band at the horizon. That band is what sells it — polished metal returns the horizon line as a clean cut, and it is that cut sweeping across the surface that reads as metal. Without it the material looks like grey plastic no matter how specular it gets.
 
-The theme survives as a faint veil over the chrome — enough that Drift still does something, not enough to turn it into coloured plastic. No core, no aura: the references are dry contrast.
+The first version of that chrome sat dead on the surface, like a mask. Two reasons, both fixed:
+
+**The environment now flows.** A static environment only moves in the reflection if the normal moves, and on a rotating sphere the normal at any given point of the screen is always the same — the orb turned and the image did not. So the horizon undulates and drifts with time, and sound agitates the drift. The reflection crawls across the metal even when everything else is still.
+
+**The normal now belongs to the structure, not the sphere.** The shell is a zero-thickness surface and its normal is the smooth sphere's; chrome shaded with it is a decal. Three normals replace it. Across each strut the normal rolls from one hole's edge to the neighbour's, as if the strut were a tube — the middle points out, the edges lean into the holes — so the horizon line bends around every rib, and since the holes rotate with the orb, the reflection finally rotates too. On the needles, where the surface strays furthest from the sphere, screen derivatives recover the actual triangle normal — faceted, but on a narrow tip a facet reads as a cut metal edge. And a second copy of the shell, scaled down a few percent, sits behind the first: the holes are opened by direction so the two walls' holes align by construction, and the parallax between them is what reads as wall thickness instead of chromed paper.
+
+**The fill is liquid.** Through Hexcore's holes you see a core of light; through Sigil's you used to see the back of the shell, standing still. Now a chrome blob sits inside, displaced by noise in the vertex shader and bump-mapped by the same field's finite-difference gradient in the fragment, shaded with the same environment one step darker. It swells with the bass, yields when the shell shrinks behind the needles, and never stops moving entirely — a resting amplitude keeps it liquid even in silence.
+
+The theme survives as a faint veil over the chrome — enough that Drift still does something, not enough to turn it into coloured plastic. No aura: the references are dry contrast.
 
 ---
 
