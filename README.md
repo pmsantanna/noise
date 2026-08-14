@@ -103,7 +103,7 @@ Cybersigilism, in chrome. The structure needed no new geometry — it is the Hex
 
 The material has no colour of its own. Chrome is almost entirely reflection, so rather than lighting the surface it reflects an invented environment: bright above, dark below, and a hard narrow band at the horizon. That band is what sells it — polished metal returns the horizon line as a clean cut, and it is that cut sweeping across the surface that reads as metal. Without it the material looks like grey plastic no matter how specular it gets.
 
-The first version of that chrome sat dead on the surface, like a mask. Two reasons, both fixed:
+The first version of that chrome sat dead on the surface, like a mask. Three things fixed it:
 
 **The environment now flows.** A static environment only moves in the reflection if the normal moves, and on a rotating sphere the normal at any given point of the screen is always the same — the orb turned and the image did not. So the horizon undulates and drifts with time, and sound agitates the drift. The reflection crawls across the metal even when everything else is still.
 
@@ -282,7 +282,7 @@ Two processes start: Vite on 5173 and Electron pointing at it. Edits to `src/` h
 To package a Windows installer:
 
 ```bash
-npm run dist
+npm run package
 ```
 
 ---
@@ -291,8 +291,12 @@ npm run dist
 
 ```
 electron/
-  main.js       window, tray, system-audio handler, IPC
+  main.js       window, tray, system-audio handler, IPC, lyrics polling
   preload.js    the only bridge into the renderer
+  desktop.js    what the Spotify desktop app is playing, read from the OS
+  spotify.js    the API fallback: PKCE authorisation and now-playing
+  lyrics.js     LRCLIB client, LRC parsing, track matching
+  rede.js       main-process fetch, out through Chromium
 src/
   App.jsx       widget shell and controls
   styles.js     tokens and CSS
@@ -301,8 +305,9 @@ src/
     useAnalyser.js   capture, FFT, level / bass / centroid
   components/
     voronoi.js     seeds, per-vertex cell assignment, band texture
-    Orb.jsx        icosahedron, per-cell displacement, seam glow
+    Orb.jsx        icosahedron, per-cell displacement, all four skins
     Spectrum.jsx   the same 64 bands as bars
+    Lyrics.jsx     the words, on a local clock re-anchored by each poll
 ```
 
 Audio metrics live in refs, not React state — they change sixty times a second and only the render loop reads them. Only the Hz readout crosses into React, and it does so on a timer.
