@@ -9,7 +9,7 @@
     "build": "vite build",
     "prestart": "vite build",
     "start": "electron .",
-    "dist": "vite build && electron-builder"
+    "package": "vite build && electron-builder --win"
   },
   "dependencies": {
     "react": "^18.3.1",

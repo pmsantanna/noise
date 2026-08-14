@@ -471,9 +471,39 @@ void main() {
  * cinzento, por mais especular que esteja.
  * ------------------------------------------------------------------- */
 
+/* O ambiente refletido, dividido entre a casca e o líquido.
+ *
+ * Um ambiente parado só se mexe no reflexo se a normal se mexer — e numa
+ * esfera girando, a normal em cada ponto da tela é sempre a mesma. Era
+ * metade do porquê de o cromo parecer estático: o orbe girava e a imagem
+ * não. Então o horizonte ondula e deriva com o tempo, e o som agita a
+ * deriva. O reflexo escorre pelo metal até com tudo parado.
+ */
+const CHROME = `
+float chrome(vec3 r, float fres, float tempo, float agita) {
+  float onda = ( 0.11 * sin(r.x * 2.7 + tempo * 0.50)
+               + 0.07 * sin(r.z * 4.1 - tempo * 0.34)
+               + 0.05 * sin((r.x + r.z) * 6.3 + tempo * 0.73)) * (0.45 + 0.9 * agita);
+  float ry = r.y + onda;
+
+  float ceu = smoothstep(-0.25, 0.70, ry);
+  float alto = pow(max(0.0, ry), 6.0);
+  float horizonte = 1.0 - smoothstep(0.0, 0.075, abs(ry));
+
+  float metal = 0.045 + ceu * 0.62 + alto * 0.45 + horizonte * 0.75;
+
+  // duas luzes duras, como num estúdio
+  metal += pow(max(0.0, dot(r, normalize(vec3( 0.45, 0.72, 0.52)))), 90.0) * 1.5;
+  metal += pow(max(0.0, dot(r, normalize(vec3(-0.60, 0.20, 0.40)))), 60.0) * 0.8;
+
+  return metal + fres * 0.55;
+}
+`
+
 const SIGIL_FRAG = `
 uniform vec3  uDeep;
 uniform vec3  uBright;
+uniform float uTime;
 uniform float uLive;
 uniform float uHole;
 uniform float uHoleAmp;
@@ -491,6 +521,8 @@ varying float vSpike;
 varying float vPhase;
 varying vec3  vNrm;
 varying vec3  vView;
+
+${CHROME}
 
 void main() {
   vec3 c = normalize(vCenter);
@@ -516,29 +548,41 @@ void main() {
 
   if (ang < raio) discard;
 
+  /* A nervura tem corpo, não é só um recorte.
+   *
+   * A casca é uma superfície de espessura zero e a normal dela é a da
+   * esfera lisa. Cromo sobre essa normal é um decalque — o reflexo
+   * atravessa a treliça reto, como se ela fosse uma máscara pintada na
+   * bola. Aqui a normal rola na travessia da nervura, da borda deste furo
+   * à do vizinho, como se cada nervura fosse um tubo: no meio aponta para
+   * fora, nas beiradas deita para dentro do furo. É essa curvatura que
+   * dobra a linha do horizonte em cada nervura — e, como os furos giram
+   * com o orbe, o reflexo enfim gira junto.
+   */
   vec3  nrm = normalize(vNrm) * (gl_FrontFacing ? 1.0 : -1.0);
-  vec3  vis = normalize(vView);
+  vec3  lateral = dot(t, t) > 1.0e-8 ? normalize(t) : vec3(0.0);
+  float divisa = max(vRoom, raio + 0.01);
+  float u01 = clamp((ang - raio) / (2.0 * (divisa - raio)), 0.0, 1.0);
+  float rolagem = cos(u01 * 3.14159265);   // +1 nesta borda, -1 na do vizinho
+  nrm = normalize(nrm - lateral * rolagem * 0.85 * (1.0 - vSpike));
+
+  /* A agulha usa a normal da geometria de verdade.
+   *
+   * O tubo acima é um anel em volta do furo e não vale na ponta; e a
+   * normal da esfera erra mais justamente ali, onde a superfície mais se
+   * afasta dela. As derivadas de tela dão a normal do triângulo como ele
+   * está, agulha esticada e tudo. Sai facetada, mas numa ponta estreita a
+   * faceta lê como quina de metal lapidado, não como defeito.
+   */
+  vec3 vis = normalize(vView);
+  vec3 gN = normalize(cross(dFdx(vView), dFdy(vView)));
+  if (dot(gN, vis) < 0.0) gN = -gN;
+  nrm = normalize(mix(nrm, gN, smoothstep(0.15, 0.65, vSpike)));
+
   vec3  r = reflect(-vis, nrm);
   float fres = pow(1.0 - abs(dot(vis, nrm)), 2.6);
 
-  /* Ambiente inventado, refletido.
-   *
-   * Céu claro em cima, chão escuro embaixo, e uma banda estreita e dura no
-   * horizonte. A banda é o que faz o olho ler cromo: metal polido devolve
-   * a linha do horizonte como um corte nítido, e é esse corte percorrendo
-   * a superfície que denuncia o material.
-   */
-  float ceu = smoothstep(-0.25, 0.70, r.y);
-  float alto = pow(max(0.0, r.y), 6.0);
-  float horizonte = 1.0 - smoothstep(0.0, 0.075, abs(r.y));
-
-  float metal = 0.045 + ceu * 0.62 + alto * 0.45 + horizonte * 0.75;
-
-  // duas luzes duras, como num estúdio
-  metal += pow(max(0.0, dot(r, normalize(vec3( 0.45, 0.72, 0.52)))), 90.0) * 1.5;
-  metal += pow(max(0.0, dot(r, normalize(vec3(-0.60, 0.20, 0.40)))), 60.0) * 0.8;
-
-  metal += fres * 0.55;
+  float metal = chrome(r, fres, uTime, uLive);
 
   // a nervura acende na aresta do furo: é a quina viva do metal
   float rimW = clamp((teto - raio) * 0.60 + 0.006, 0.006, 0.045);
@@ -552,6 +596,90 @@ void main() {
   // significarem algo sem virar plástico colorido
   vec3 cor = mix(vec3(metal), mix(uDeep, uBright, clamp(metal, 0.0, 1.0)) * metal, uTint);
 
+  gl_FragColor = vec4(cor, 1.0);
+}
+`
+
+/* O preenchimento: cromo líquido.
+ *
+ * Pelos furos da Hexcore se vê um núcleo de luz; pelos da Sigil se via só
+ * o verso da própria casca, parado. Nas referências o interior é cheio —
+ * metal atrás do metal. Este é um blob que ondula por ruído no vértice e
+ * é sombreado com o mesmo ambiente da casca, um degrau mais fundo. É a
+ * parte que nunca para de se mexer, mesmo com a treliça quieta.
+ */
+const LIQ_VERT = `
+uniform float uTime;
+uniform float uLive;
+uniform float uPulse;
+
+varying vec3 vNrm;
+varying vec3 vView;
+varying vec3 vDir;
+
+${SNOISE}
+
+void main() {
+  vec3  n = normalize(position);
+  float t = uTime * 0.55;
+
+  // duas oitavas bastam: o blob é visto por frestas, detalhe fino se perde
+  float w = snoise(n * 2.3 + vec3(0.0, t, t * 0.6)) * 0.65
+          + snoise(n * 4.6 + vec3(-t * 0.8, 0.0, t)) * 0.35;
+
+  // a amplitude nunca zera: líquido parado de verdade voltaria a ler bola
+  float amp = 0.05 + 0.11 * uLive + 0.09 * uPulse;
+
+  vec3 pos = position * (1.0 + w * amp);
+
+  vDir = n;
+  vNrm = normalize(normalMatrix * n);
+  vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+  vView = -mv.xyz;
+  gl_Position = projectionMatrix * mv;
+}
+`
+
+const LIQ_FRAG = `
+uniform float uTime;
+uniform float uLive;
+uniform vec3  uDeep;
+uniform vec3  uBright;
+uniform float uTint;
+
+varying vec3 vNrm;
+varying vec3 vView;
+varying vec3 vDir;
+
+${SNOISE}
+${CHROME}
+
+void main() {
+  /* A malha ondula no vértice, mas a normal que chega é a da esfera lisa —
+   * recalculá-la exigiria as derivadas analíticas do ruído. Um bump no
+   * fragment resolve: o gradiente do mesmo campo, por diferença finita,
+   * inclina a normal na direção da ondulação e o reflexo quebra como em
+   * água. Quatro ruídos por pixel, num objeto que ocupa pouca tela.
+   */
+  vec3  p = vDir * 3.2 + vec3(0.0, uTime * 0.42, uTime * 0.26);
+  float e = 0.15;
+  float b = snoise(p);
+  vec3  grad = vec3(snoise(p + vec3(e, 0.0, 0.0)) - b,
+                    snoise(p + vec3(0.0, e, 0.0)) - b,
+                    snoise(p + vec3(0.0, 0.0, e)) - b) / e;
+
+  vec3 n0 = normalize(vNrm);
+  grad -= n0 * dot(grad, n0);   // só a parte tangente inclina
+
+  vec3 nrm = normalize(n0 - grad * (0.16 + 0.18 * uLive));
+  vec3 vis = normalize(vView);
+  vec3 r = reflect(-vis, nrm);
+  float fres = pow(1.0 - abs(dot(vis, nrm)), 2.6);
+
+  // um degrau mais fundo que a casca: é o que ordena as camadas para o olho
+  float metal = chrome(r, fres, uTime, uLive) * 0.72;
+
+  vec3 cor = mix(vec3(metal), mix(uDeep, uBright, clamp(metal, 0.0, 1.0)) * metal, uTint);
   gl_FragColor = vec4(cor, 1.0);
 }
 `
@@ -817,6 +945,18 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       depthTest: true,
     })
 
+    const liqMat = new THREE.ShaderMaterial({
+      uniforms: shellU,
+      vertexShader: LIQ_VERT,
+      fragmentShader: LIQ_FRAG,
+      depthWrite: true,
+      depthTest: true,
+    })
+
+    // o raio deixa folga para a ondulação: mesmo no pico o blob não fura a
+    // casca, que ainda encolhe com uShrink quando as agulhas estão fora
+    const liquid = new THREE.Mesh(new THREE.IcosahedronGeometry(1.55 * 0.66, 5), liqMat)
+
     const auraMat = new THREE.ShaderMaterial({
       uniforms: shellU,
       vertexShader: AURA_VERT,
@@ -840,12 +980,13 @@ export default function Orb({ sample, bands, theme, skin, className }) {
     let depthPass = null
     let plates = null
     let sigil = null
+    let sigilInner = null
     let detail = 0
 
     const buildGeometry = (next) => {
       detail = next
       if (shell) {
-        group.remove(shell, depthPass, plates, sigil)
+        group.remove(shell, depthPass, plates, sigil, sigilInner)
         geo.dispose()
       }
       // detail é subdivisão linear: 20·(detail+1)² triângulos
@@ -856,9 +997,21 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       shell = new THREE.Mesh(geo, shellMat)
       plates = new THREE.Mesh(geo, hexMat)   // a casca furada, mesma malha
       sigil = new THREE.Mesh(geo, sigilMat)  // idem, com material de cromo
+
+      /* A parede interna: a espessura de verdade.
+       *
+       * A mesma malha, o mesmo material, encolhida uns por cento. Os furos
+       * são abertos por direção, então os das duas cascas se alinham por
+       * construção, e o que se vê pela abertura é a segunda parede um pouco
+       * atrás — a paralaxe entre as duas é o que lê como parede com
+       * espessura, em vez de folha de papel cromada.
+       */
+      sigilInner = new THREE.Mesh(geo, sigilMat)
+      sigilInner.scale.setScalar(0.94)
+
       depthPass.renderOrder = 0   // profundidade antes das linhas
       shell.renderOrder = 1
-      group.add(depthPass, shell, plates, sigil)
+      group.add(depthPass, shell, plates, sigil, sigilInner)
       applySkin()
     }
 
@@ -907,7 +1060,9 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       if (depthPass) depthPass.visible = !hex && !sig
       if (plates) plates.visible = hex
       if (sigil) sigil.visible = sig
+      if (sigilInner) sigilInner.visible = sig
       core.visible = hex          // cromo não tem miolo aceso
+      liquid.visible = sig        // o miolo da Sigil é líquido, não luz
       aura.visible = hex          // nem halo: a referência é contraste seco
 
       const ajuste = AJUSTES[nome]
@@ -916,7 +1071,7 @@ export default function Orb({ sample, bands, theme, skin, className }) {
 
     applySkinRef.current = applySkin
     buildGeometry(detailFor(mount.clientWidth || 320, dpr))
-    group.add(core)
+    group.add(core, liquid)
     scene.add(aura)   // fora do grupo: a aura não gira com o orbe
 
     const resize = () => {
@@ -1020,6 +1175,11 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       shellU.uPulse.value = m.bass * 0.9 + 0.06 * (1 + Math.sin(t * 0.9))
       core.scale.setScalar(1 + m.bass * 0.10 - 0.26 * mediaBico)
 
+      // o líquido acompanha: incha no grave e cede quando a casca encolhe
+      // atrás das agulhas — o volume parece conservado, e a cessão tem de
+      // ganhar da ondulação, senão uma crista atravessa a casca encolhida
+      liquid.scale.setScalar(1 + m.bass * 0.06 - 0.16 * mediaBico)
+
       renderer.render(scene, camera)
       raf = requestAnimationFrame(tick)
     }
@@ -1031,11 +1191,13 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       geo.dispose()
       tex.dispose()
       core.geometry.dispose()
+      liquid.geometry.dispose()
       aura.geometry.dispose()
       shellMat.dispose()
       depthMat.dispose()
       hexMat.dispose()
       sigilMat.dispose()
+      liqMat.dispose()
       auraMat.dispose()
       coreMat.dispose()
       renderer.dispose()
