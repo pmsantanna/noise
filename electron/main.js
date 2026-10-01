@@ -18,7 +18,8 @@ const DEFAULT_SIZE = 'large'
 const THEMES = require('../shared/themes.json')
 const spotify = require('./spotify')
 const desktop = require('./desktop')
-const { fetchLyrics } = require('./lyrics')
+const { buscar } = require('./rede')
+const { createLyricsController, chave } = require('./lyricsClient')
 
 let win = null
 let tray = null
@@ -59,17 +60,58 @@ const INTERVALO_TOCANDO = 3000
 const INTERVALO_PARADO = 8000
 
 let relogioLetra = null
-let faixaAtual = null
-let letraCache = new Map()
+// a última leitura de reprodução: quando a busca termina por fora do laço,
+// a letra sai na hora com a âncora mais recente em vez de esperar a
+// próxima consulta
+let ultimaLeitura = null
+
+// detalhe técnico (código HTTP, endpoint, tentativa) só aparece na tela
+// com RUIDO_DEBUG=1, e mesmo assim como tooltip; o lugar dele é o log
+const DEBUG = Boolean(process.env.RUIDO_DEBUG)
+
+const letras = createLyricsController({
+  fetch: buscar,
+  log: (d) => console.warn('[lyrics]', JSON.stringify(d)),
+  // a busca termina fora do laço; só sai se ainda for a faixa tocando
+  onChange: (key, estado) => {
+    if (ultimaLeitura && chave(ultimaLeitura.track) === key) enviarLeitura(ultimaLeitura, estado)
+  },
+})
 
 function enviarLetra(payload) {
   if (win && !win.isDestroyed()) win.webContents.send('lyrics:state', payload)
 }
 
+/**
+ * O botão "Connect Spotify" depende só do estado da conexão.
+ *
+ * Aparece numa única situação: nada detectado localmente, a integração
+ * Web configurada (tem Client ID) e sem token. Falha de letra não entra
+ * na conta — antes entrava, e o botão surgia ao lado de um 503 do LRCLIB
+ * com o Spotify do desktop tocando normalmente.
+ */
+function mostrarConectar(detectouLocal) {
+  return !detectouLocal && Boolean(spotify.clientId()) && !spotify.connected()
+}
+
+function enviarLeitura(leitura, estado) {
+  const e = estado || { status: 'loading', lines: [] }
+  enviarLetra({
+    status: e.status,
+    lines: e.lines,
+    debug: DEBUG ? (e.detalhe || null) : null,
+    showConnect: leitura.showConnect,
+    fonte: leitura.fonte,
+    track: leitura.track,
+    progressMs: leitura.progressMs,
+    at: leitura.at,
+    playing: leitura.playing,
+  })
+}
+
 async function checarLetra() {
   let atual = null
-  // o motivo da falha sobe junto: quem está olhando é a janelinha, não o
-  // console, e "não respondeu" sem motivo não dá o que fazer a respeito
+  let detectouLocal = false
   let falha = null
 
   /* A fonte local primeiro.
@@ -80,6 +122,7 @@ async function checarLetra() {
    * para o resto: Linux, ou o Spotify tocando em outro aparelho. */
   try {
     atual = await desktop.nowPlaying()
+    detectouLocal = Boolean(atual && atual.track)
   } catch { /* sem fonte local: segue para a API */ }
 
   if (!atual) {
@@ -90,64 +133,32 @@ async function checarLetra() {
     }
   }
 
-  if (!atual) {
-    faixaAtual = null
-    // com fonte local de pé, silêncio é silêncio — não faz sentido mandar
-    // autorizar quem não precisa de autorização nenhuma
-    const status = desktop.disponivel() ? 'parado'
-      : spotify.connected() ? 'erro'
-      : 'desconectado'
+  const showConnect = mostrarConectar(detectouLocal)
+
+  if (!atual || !atual.track) {
+    ultimaLeitura = null
+    letras.stop()
+    // conectado e mesmo assim sem resposta é a API que caiu; o resto é
+    // silêncio comum. O motivo técnico vai para o log, não para a tela
+    const caiu = !atual && spotify.connected()
+    if (caiu) console.warn('[now-playing]', falha || desktop.motivo() || 'sem resposta')
     enviarLetra({
-      status,
-      erro: falha || desktop.motivo(),
-      conectado: spotify.connected(),
+      status: caiu ? 'source-error' : 'idle',
+      debug: DEBUG ? (falha || desktop.motivo() || null) : null,
+      showConnect,
     })
     return INTERVALO_PARADO
   }
 
-  if (!atual.track) {
-    faixaAtual = null
-    enviarLetra({ status: 'parado', conectado: spotify.connected() })
-    return INTERVALO_PARADO
-  }
-
-  const t = atual.track
-  const mudou = !faixaAtual || faixaAtual !== t.id
-
-  if (mudou) {
-    faixaAtual = t.id
-    if (!letraCache.has(t.id)) {
-      // marca antes de buscar: sem isso, duas consultas seguidas na mesma
-      // faixa disparam duas buscas antes de a primeira responder
-      letraCache.set(t.id, { lines: [], status: 'buscando' })
-      try {
-        const r = await fetchLyrics(t)
-        letraCache.set(t.id, {
-          lines: r.lines,
-          status: r.lines.length ? 'ok' : (r.plain ? 'sem-sincronia' : 'nao-encontrada'),
-        })
-      } catch (e) {
-        letraCache.set(t.id, {
-          lines: [],
-          status: 'erro-letra',
-          erro: String((e && e.message) || e),
-        })
-      }
-    }
-  }
-
-  const cache = letraCache.get(t.id) || { lines: [], status: 'buscando' }
-  enviarLetra({
-    status: cache.status,
-    erro: cache.erro || null,
-    conectado: spotify.connected(),
+  ultimaLeitura = {
+    track: atual.track,
     fonte: atual.fonte || 'api',
-    track: t,
-    lines: cache.lines,
     progressMs: atual.progressMs,
     at: atual.at,
     playing: atual.playing,
-  })
+    showConnect,
+  }
+  enviarLeitura(ultimaLeitura, letras.track(atual.track))
 
   return atual.playing ? INTERVALO_TOCANDO : INTERVALO_PARADO
 }
@@ -164,7 +175,8 @@ function ligarLetra() {
 function desligarLetra() {
   if (relogioLetra) clearTimeout(relogioLetra)
   relogioLetra = null
-  faixaAtual = null
+  ultimaLeitura = null
+  letras.stop()
   // o leitor local do Windows é um processo de verdade: fechar a pele tem
   // que fechar ele junto, senão sobra um PowerShell rodando à toa
   desktop.parar()
@@ -360,9 +372,17 @@ function trayMenu() {
     },
     { type: 'separator' },
     {
-      label: spotify.connected() ? 'Spotify connected' : 'Connect Spotify…',
-      enabled: !spotify.connected(),
-      click: () => command('spotify:connect'),
+      // a integração Web é reserva da fonte local (Linux, outro aparelho):
+      // sem Client ID ela está desligada e o item só diz isso
+      label: 'Sources',
+      submenu: [
+        { label: 'Spotify desktop (local)', type: 'checkbox', checked: desktop.disponivel(), enabled: false },
+        spotify.connected()
+          ? { label: 'Spotify Web: connected', enabled: false }
+          : spotify.clientId()
+            ? { label: 'Connect Spotify Web…', click: () => command('spotify:connect') }
+            : { label: 'Spotify Web: off (no Client ID)', enabled: false },
+      ],
     },
     { type: 'separator' },
     { label: 'Show', click: () => { win ? win.show() : createWindow() } },
@@ -434,6 +454,9 @@ ipcMain.handle('spotify:connect', async () => {
     return { ok: false, erro: String(e.message || e) }
   }
 })
+
+// "Try again": esquece o cache negativo da faixa e recomeça a sequência
+ipcMain.handle('lyrics:retry', () => { letras.retry() })
 
 ipcMain.handle('spotify:status', () => ({
   connected: spotify.connected(),
