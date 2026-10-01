@@ -192,6 +192,16 @@ export default function App() {
           <Spectrum bands={bands} theme={theme} className="spectrum" />
         )}
 
+        {/* só quando nada local foi detectado e a integração Web está
+            configurada sem token — nunca por causa de falha de letra */}
+        {mesh && skin === 'lyrics' && letra && letra.showConnect && (
+          <div className="connect">
+            <button className="btn" onClick={() => window.ruido?.connectSpotify?.()}>
+              Connect Spotify
+            </button>
+          </div>
+        )}
+
         <div className="controls">
           {source ? (
             <button className="btn" onClick={stop}>Stop</button>
@@ -210,6 +220,7 @@ export default function App() {
             Ghost
           </button>
           <button className="btn" onClick={() => bridge.hide()}>Hide</button>
+
         </div>
       </div>
     </>

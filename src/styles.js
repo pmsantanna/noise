@@ -76,6 +76,14 @@ body {
 .controls:hover,
 .shell:focus-within .controls { opacity: 1; }
 
+/* conectar o Spotify Web: linha própria, porque a barra não cabe um
+   quinto botão nos tamanhos pequenos */
+.connect {
+  -webkit-app-region: no-drag;
+  display: flex;
+  padding: 0 12px 6px;
+}
+
 .btn {
   flex: 1;
   appearance: none;
@@ -161,18 +169,6 @@ body {
 }
 .lyr-aviso .btn { -webkit-app-region: no-drag; flex: 0 0 auto; padding: 6px 14px; }
 .lyr-faixa { color: var(--mercury); }
-/* mensagem de falha crua, do jeito que a rede devolveu: vem longa e com
-   pontuação estranha, então quebra em qualquer lugar em vez de vazar */
-.lyr-erro {
-  color: #d4756a;
-  font-size: 8px;
-  line-height: 1.5;
-  letter-spacing: 0.02em;
-  text-transform: none;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
 /* nos tamanhos menores a moldura encolhe junto — com o espaçamento de
    letra do tamanho grande, quatro botões não cabem em 200 px */
 @media (max-width: 289px) {

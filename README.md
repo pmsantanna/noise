@@ -141,7 +141,9 @@ And drift. The renderer is handed the lines once plus an anchor — position and
 
 Coverage is community-sourced, so some tracks have plain lyrics with no timings and some have none. Both say so rather than guessing.
 
-**Both halves talk to the network through `net.fetch`, not the global `fetch`.** Node's `fetch` — undici — carries its own network stack: it does not read the system proxy and it trusts only the certificate list compiled into Node. Behind a corporate proxy, or with antivirus that opens TLS to inspect it, every request dies before it leaves, always with the same words: `fetch failed`, undici's generic `TypeError` for a connection that never happened, with the actual reason buried in `cause`. `net.fetch` goes out through Chromium — same proxy the embedded browser uses, same trust roots as the operating system, which is where the intercepting certificate was installed in the first place. The two stacks fail for opposite reasons, so the other one stands as fallback and a failure that takes both reports both. And what surfaces in the window is the flattened `cause` chain — `ENOTFOUND`, `ECONNREFUSED`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE` — plus the body of any HTTP error, because Spotify puts the reason there and a bare `400` does not distinguish a stale grant from a wrong Client ID.
+**LRCLIB wobbles, and a wobble is not an answer.** A `503` there is a few seconds of overload, not a missing song, so every response is classified before anything is decided: `404` means no lyrics (cached for a day), `400` is a malformed request (logged, not repeated), and `429`, `5xx`, timeouts and network errors are retried — 1, 2, 4, 8 s with ±20% jitter, honouring `Retry-After`. Out of attempts, the window says *Lyrics unavailable right now* with a *Try again*, and one silent round follows a minute later. The whole sequence hangs off one `AbortController` per track, so changing songs kills pending retries and a late answer can never paint the previous song's words over the new one. Status codes go to the log, never to the window. The full map of detection, the Web fallback and these states is in [`docs/now-playing.md`](docs/now-playing.md).
+
+**Both halves talk to the network through `net.fetch`, not the global `fetch`.** Node's `fetch` — undici — carries its own network stack: it does not read the system proxy and it trusts only the certificate list compiled into Node. Behind a corporate proxy, or with antivirus that opens TLS to inspect it, every request dies before it leaves, always with the same words: `fetch failed`, undici's generic `TypeError` for a connection that never happened, with the actual reason buried in `cause`. `net.fetch` goes out through Chromium — same proxy the embedded browser uses, same trust roots as the operating system, which is where the intercepting certificate was installed in the first place. The two stacks fail for opposite reasons, so the other one stands as fallback and a failure that takes both reports both. And what reaches the log — and, with `RUIDO_DEBUG=1`, a tooltip in the window — is the flattened `cause` chain — `ENOTFOUND`, `ECONNREFUSED`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE` — plus the body of any HTTP error, because Spotify puts the reason there and a bare `400` does not distinguish a stale grant from a wrong Client ID.
 
 ---
 
@@ -295,7 +297,8 @@ electron/
   preload.js    the only bridge into the renderer
   desktop.js    what the Spotify desktop app is playing, read from the OS
   spotify.js    the API fallback: PKCE authorisation and now-playing
-  lyrics.js     LRCLIB client, LRC parsing, track matching
+  lyrics.js     LRC parsing, track matching
+  lyricsClient.js  LRCLIB requests: classify, retry, cache, per-track cancel
   rede.js       main-process fetch, out through Chromium
 src/
   App.jsx       widget shell and controls
@@ -308,6 +311,10 @@ src/
     Orb.jsx        icosahedron, per-cell displacement, all four skins
     Spectrum.jsx   the same 64 bands as bars
     Lyrics.jsx     the words, on a local clock re-anchored by each poll
+docs/
+  now-playing.md   how detection, the Web fallback and lyric states fit together
+test/
+  lyricsClient.test.js   classify, backoff, retry and cancel — `npm test`
 ```
 
 Audio metrics live in refs, not React state — they change sixty times a second and only the render loop reads them. Only the Hz readout crosses into React, and it does so on a timer.

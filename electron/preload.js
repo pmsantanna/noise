@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('ruido', {
     ipcRenderer.on('lyrics:state', handler)
     return () => ipcRenderer.removeListener('lyrics:state', handler)
   },
+  retryLyrics: () => ipcRenderer.invoke('lyrics:retry'),
   connectSpotify: () => ipcRenderer.invoke('spotify:connect'),
   spotifyStatus: () => ipcRenderer.invoke('spotify:status'),
 })

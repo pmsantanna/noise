@@ -15,7 +15,6 @@ import { useEffect, useRef, useState } from 'react'
  */
 export default function Lyrics({ estado, className }) {
   const [indice, setIndice] = useState(-1)
-  const [erro, setErro] = useState(null)
 
   // guarda a âncora sem re-renderizar: ela muda a cada consulta e quem lê
   // é o laço de animação, não a árvore de componentes
@@ -58,51 +57,34 @@ export default function Lyrics({ estado, className }) {
     return () => cancelAnimationFrame(raf)
   }, [linhas])
 
-  const conectar = async () => {
-    setErro(null)
-    const r = await (window.ruido?.connectSpotify?.() ?? Promise.resolve({ ok: false }))
-    if (!r.ok) setErro(r.erro || 'não deu')
-  }
-
-  const status = (estado && estado.status) || 'desconectado'
-  // o motivo pode vir de dois lados: do botão daqui, ou do laço de consulta
-  // lá no processo principal. Os dois contam a mesma coisa e ocupam o mesmo
-  // lugar; o mais recente é o que vale
-  const motivo = erro || (estado && estado.erro) || null
-
-  if (status === 'desconectado') {
-    return (
-      <div className={`${className} lyr-aviso`}>
-        <p>Connect Spotify to follow along.</p>
-        <button className="btn" onClick={conectar}>Connect</button>
-        {motivo && <p className="lyr-erro">{motivo}</p>}
-      </div>
-    )
-  }
-
+  /* Estados em linguagem de gente.
+   *
+   * Código HTTP e nome do provedor não aparecem aqui: um 503 do LRCLIB é
+   * sobrecarga de segundos, não ausência de letra, e quem precisa do
+   * detalhe lê o log. Com RUIDO_DEBUG ligado ele vem em `debug` e vira
+   * tooltip, nunca texto na tela.
+   *
+   * O botão de conectar o Spotify também não mora mais aqui — ele depende
+   * da conexão, não da letra, e fica na barra de controles. */
+  const status = (estado && estado.status) || 'idle'
   const recado = {
-    parado: 'Nothing playing.',
-    buscando: 'Looking for the lyrics…',
-    'nao-encontrada': 'No synced lyrics for this one.',
-    'sem-sincronia': 'Only unsynced lyrics exist for this one.',
-    'erro-letra': 'Lyrics lookup failed.',
-    erro: 'Spotify is not answering.',
+    idle: 'Nothing playing.',
+    loading: 'Looking for lyrics…',
+    not_found: 'No lyrics for this track.',
+    unavailable: 'Lyrics unavailable right now.',
+    'source-error': 'Spotify is not answering.',
   }[status]
 
-  if (recado || linhas.length === 0) {
+  if (status !== 'ready' || linhas.length === 0) {
     return (
-      <div className={`${className} lyr-aviso`}>
+      <div className={`${className} lyr-aviso`} title={(estado && estado.debug) || undefined}>
         {estado && estado.track && (
           <p className="lyr-faixa">{estado.track.title} — {estado.track.artist}</p>
         )}
-        <p>{recado || 'No lyrics.'}</p>
-        {/* com o leitor local de pé ninguém precisa autorizar nada, mas o
-            Spotify pode estar tocando em outro aparelho — então o convite
-            continua à mão em vez de sumir por completo */}
-        {estado && estado.conectado === false && (
-          <button className="btn" onClick={conectar}>Connect Spotify</button>
+        <p>{recado || 'No lyrics for this track.'}</p>
+        {status === 'unavailable' && (
+          <button className="btn" onClick={() => window.ruido?.retryLyrics?.()}>Try again</button>
         )}
-        {motivo && <p className="lyr-erro">{motivo}</p>}
       </div>
     )
   }

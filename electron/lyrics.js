@@ -6,14 +6,9 @@
  * precisa. O Musixmatch, que o próprio Spotify usa, tem plano gratuito que
  * entrega só um trecho da letra e proíbe exibição sincronizada.
  *
- * O pedido leva User-Agent identificando o app, que é o que o LRCLIB pede
- * de quem consome.
+ * Aqui fica só a parte pura — ler LRC e escolher o candidato certo. A
+ * conversa com o LRCLIB, com retry e cache, mora em lyricsClient.js.
  */
-
-const { buscar } = require('./rede')
-
-const AGENTE = 'ruido/2.0 (https://github.com/pmsantanna/noise)'
-const BASE = 'https://lrclib.net/api'
 
 /**
  * Converte LRC em linhas com tempo.
@@ -140,49 +135,4 @@ function pickBest(resultados, alvo) {
   return melhor && melhor.score > (temDuracao ? 0.55 : 0.85) ? melhor.r : null
 }
 
-async function pedir(url) {
-  const resp = await buscar(url, { headers: { 'User-Agent': AGENTE } })
-  if (resp.status === 404) return null
-  if (!resp.ok) throw new Error(`LRCLIB ${resp.status}`)
-  return resp.json()
-}
-
-/**
- * Busca a letra sincronizada de uma faixa.
- *
- * Duas tentativas. A consulta exata casa assinatura completa — título,
- * artista, álbum e duração — e é a que devolve a gravação certa quando os
- * catálogos concordam. Quando não concordam, ela dá 404 e aí vale a busca
- * por texto, com os candidatos filtrados por duração.
- */
-async function fetchLyrics({ title, artist, album, durationMs }) {
-  const q = new URLSearchParams({
-    track_name: title,
-    artist_name: artist,
-    album_name: album || '',
-  })
-  // duração zero não é duração: mandada assim, a consulta exata erraria
-  // por definição em vez de simplesmente não ser levada em conta
-  if (Number(durationMs) > 0) q.set('duration', String(Math.round(durationMs / 1000)))
-
-  const exato = await pedir(`${BASE}/get?${q}`)
-  if (exato && exato.syncedLyrics) {
-    return { lines: parseLrc(exato.syncedLyrics), source: 'exact', plain: false }
-  }
-
-  const busca = await pedir(`${BASE}/search?${new URLSearchParams({
-    track_name: title,
-    artist_name: artist,
-  })}`)
-
-  const achado = pickBest(busca, { title, artist, durationMs })
-  if (achado) {
-    return { lines: parseLrc(achado.syncedLyrics), source: 'search', plain: false }
-  }
-
-  // sem sincronia: melhor dizer que não há do que rolar texto fora de hora
-  if (exato && exato.plainLyrics) return { lines: [], source: 'plain', plain: true }
-  return { lines: [], source: 'none', plain: false }
-}
-
-module.exports = { parseLrc, normalise, parecido, pickBest, fetchLyrics }
+module.exports = { parseLrc, normalise, parecido, pickBest }
