@@ -236,7 +236,11 @@ function createNowPlaying(opts) {
     onSidecarEvent(evt) {
       if (evt.type === 'session' && evt.session) tracker.ingest(evt.session)
       else if (evt.type === 'removed') tracker.remove(evt.sessionId)
-      else return
+      else if (evt.type === 'sessions' && Array.isArray(evt.ids)) {
+        // a lista completa: o que não estiver nela já era
+        const vivas = new Set(evt.ids)
+        for (const s of tracker.list()) if (!vivas.has(s.sessionId)) tracker.remove(s.sessionId)
+      } else return     // heartbeat, current (informativo), error
       recalcular()
     },
 

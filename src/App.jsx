@@ -45,6 +45,7 @@ const bridge = window.noise ?? {
   hitTest: () => {},
   dragWindow: () => {},
   getSettings: async () => configLocal,
+  getState: async () => ({ np: null, lyrics: null }),
   setSettings: async (p) => {
     configLocal = { ...configLocal, ...p }
     window.dispatchEvent(new CustomEvent('noise:settings', { detail: configLocal }))
@@ -118,6 +119,13 @@ export default function App() {
   // configurações, faixa e letra: empurradas pelo processo principal
   useEffect(() => {
     bridge.getSettings().then((s) => s && setSettings({ ...PADRAO, ...s }))
+    // o estado atual, pedido: se o renderer recarregou (ou carregou depois
+    // do primeiro np:update), o empurrão do main já passou
+    bridge.getState?.().then((st) => {
+      if (!st) return
+      setNp((atual) => atual || st.np || null)
+      setLyr((atual) => atual || st.lyrics || null)
+    })
     const fora = [
       bridge.onSettings((s) => s && setSettings({ ...PADRAO, ...s })),
       bridge.onNowPlaying((n) => setNp(n || null)),

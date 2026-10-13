@@ -98,6 +98,37 @@ test('sidecar morreu: as sessões somem e o renderer recebe null', () => {
   assert.equal(ultimo('np:update'), null)
 })
 
+test('lista de sessões do sidecar: o que não está nela é descartado', () => {
+  const { np, ultimo } = montar()
+  np.onSidecarEvent(sessao())
+  np.onSidecarEvent({ type: 'sessions', ids: ['Spotify.exe#2'] })
+  assert.equal(ultimo('np:update'), null)
+})
+
+test('pausado: a faixa fica 30 s e some (sem precisar de evento novo)', () => {
+  let t = 10000
+  const timers = []
+  const enviados = []
+  const tracker = createSessionTracker({ now: () => t })
+  const np = createNowPlaying({
+    tracker,
+    lyrics: letraFalsa(),
+    store: createLyricsStore(),
+    settings: () => ({ preferredSource: 'auto', ignoredApps: [], lyricsActive: true }),
+    send: (canal, payload) => enviados.push({ canal, payload }),
+    now: () => t,
+    setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length },
+    clearTimer: () => {},
+  })
+  np.onSidecarEvent(sessao({ status: 'paused' }))
+  assert.ok(enviados.find((e) => e.canal === 'np:update').payload)
+  const revisao = timers[timers.length - 1]
+  assert.ok(revisao.ms >= 30000 && revisao.ms < 31000)
+  t += revisao.ms
+  revisao.fn()
+  assert.equal([...enviados].reverse().find((e) => e.canal === 'np:update').payload, null)
+})
+
 test('np:update só sai quando algo muda', () => {
   const { np, enviados } = montar()
   np.onSidecarEvent(sessao())

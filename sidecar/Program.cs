@@ -1,25 +1,33 @@
-// Leitor do "now playing" do Windows para o Noise.
+// Noise — leitor do "now playing" do Windows.
 //
-// Lê o SMTC (System Media Transport Controls) — a mesma fonte que desenha o
-// painel de mídia do próprio Windows — e imprime um JSON por linha no
-// stdout. O processo principal do Electron faz o spawn, lê as linhas e
-// decide o resto: qual sessão vence, como limpar o título, onde buscar a
-// letra. Aqui não há regra nenhuma de produto, só tradução de evento.
+// Lê o SMTC (System Media Transport Controls), a mesma fonte que desenha o
+// painel de mídia do próprio Windows, e escreve um JSON por linha no
+// stdout. O processo principal do Electron inicia este exe sozinho, lê as
+// linhas e decide o resto: qual sessão vence, como limpar o título, onde
+// buscar a letra. Aqui não há regra de produto, só tradução de evento.
+//
+// Teste isolado: rode o .exe num terminal, toque algo no YouTube ou no
+// Spotify e veja as linhas chegando. Ctrl+C encerra.
 //
 // Protocolo (uma linha = um evento):
 //   { "type": "session",   "session": { ...snapshot completo... } }
+//   { "type": "sessions",  "ids": ["Chrome#1", "Spotify.exe#2"] }
 //   { "type": "removed",   "sessionId": "..." }
+//   { "type": "current",   "app": "Spotify.exe" }
 //   { "type": "heartbeat", "ts": 1760000000000 }
 //   { "type": "error",     "message": "..." }
 //
 // Sempre o snapshot inteiro da sessão, nunca diff: o lado Node não precisa
-// montar estado, e uma linha perdida não deixa nada pela metade.
+// montar estado, e uma linha perdida não deixa nada pela metade. Nada além
+// de JSON vai para o stdout — mensagem de depuração vai para o stderr.
 //
 // Códigos de saída:
-//   0  stdin fechou (o app que nos abriu morreu ou mandou parar)
+//   0  o processo pai (--parent <pid>) morreu
 //   1  erro inesperado
-//   3  Windows anterior ao 1809 — o recurso fica desligado, sem reinício
+//   2  SMTC indisponível (Windows anterior ao 1809, edição N…): o Noise não
+//      reinicia o sidecar nesse caso
 
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -30,72 +38,89 @@ namespace NoiseNowPlaying;
 
 internal static class Program
 {
-    const int SaidaSemSuporte = 3;
+    const int SaidaSemSmtc = 2;
 
-    static int Main()
+    // Campos ESTÁTICOS: com o manager numa variável local, o GC pode coletar
+    // o objeto e os eventos param de chegar depois de um tempo.
+    static GlobalSystemMediaTransportControlsSessionManager _manager = null!;
+    static Leitor _leitor = null!;
+    static Timer? _batimento;
+    static Timer? _vigiaPai;
+
+    static async Task<int> Main(string[] args)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763))
         {
             Saida.Erro("windows 10 1809 (build 17763) or later required");
-            return SaidaSemSuporte;
+            return SaidaSemSmtc;
         }
 
-        // o app que nos abriu fecha o stdin ao morrer: é o sinal para sair
-        // junto, em vez de ficar órfão imprimindo para ninguém
-        var fim = new ManualResetEventSlim(false);
-        var leitor = new Thread(() =>
-        {
-            try { while (Console.In.ReadLine() != null) { } } catch { }
-            fim.Set();
-        }) { IsBackground = true };
-        leitor.Start();
-
-        Leitor leitorSmtc;
         try
         {
-            leitorSmtc = Leitor.Iniciar();
+            _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
         }
         catch (Exception e)
         {
-            Saida.Erro($"smtc: {e.Message}");
-            return 1;
+            Saida.Erro($"RequestAsync failed: {e.Message}");
+            return SaidaSemSmtc;
         }
 
-        using var batimento = new Timer(_ => Saida.Batimento(), null, 0, 5000);
-        fim.Wait();
-        leitorSmtc.Dispose();
+        _leitor = new Leitor(_manager);
+        _batimento = new Timer(_ => Saida.Batimento(), null, 0, 5000);
+        VigiarPai(args);
+
+        // Sem isto o Main termina e o processo fecha antes de qualquer evento.
+        await Task.Delay(Timeout.Infinite);
         return 0;
+    }
+
+    /// <summary>
+    /// `--parent &lt;pid&gt;`: sai quando o Noise sair.
+    ///
+    /// O Noise mata o sidecar no before-quit, mas um Noise que morre de
+    /// repente (crash, Gerenciador de Tarefas) não chega lá. Sem esta
+    /// vigia, o sidecar ficaria órfão imprimindo para ninguém.
+    /// </summary>
+    static void VigiarPai(string[] args)
+    {
+        var i = Array.IndexOf(args, "--parent");
+        if (i < 0 || i + 1 >= args.Length || !int.TryParse(args[i + 1], out var pid)) return;
+
+        Process pai;
+        try { pai = Process.GetProcessById(pid); }
+        catch { Environment.Exit(0); return; }
+
+        _vigiaPai = new Timer(_ =>
+        {
+            try { if (!pai.HasExited) return; } catch { }
+            Environment.Exit(0);
+        }, null, 2000, 2000);
     }
 }
 
-/// <summary>Escreve no stdout, uma linha por vez, sem intercalar threads.</summary>
+/// <summary>Escreve no stdout em UTF-8, uma linha por vez, sem intercalar threads.</summary>
 internal static class Saida
 {
     static readonly object Trava = new();
-    static readonly Stream Out = Console.OpenStandardOutput();
+    static readonly StreamWriter Out = new(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
 
     public static void Escrever(Action<Utf8JsonWriter> corpo)
     {
-        using var buffer = new MemoryStream();
-        using (var w = new Utf8JsonWriter(buffer))
+        string linha;
+        using (var buffer = new MemoryStream())
         {
-            w.WriteStartObject();
-            corpo(w);
-            w.WriteEndObject();
+            using (var w = new Utf8JsonWriter(buffer))
+            {
+                w.WriteStartObject();
+                corpo(w);
+                w.WriteEndObject();
+            }
+            linha = Encoding.UTF8.GetString(buffer.ToArray());
         }
-        buffer.WriteByte((byte)'\n');
         lock (Trava)
         {
-            try
-            {
-                buffer.Position = 0;
-                buffer.CopyTo(Out);
-                Out.Flush();
-            }
-            catch (IOException)
-            {
-                // o outro lado fechou o pipe: nada a fazer, o stdin avisa
-            }
+            try { Out.WriteLine(linha); }
+            catch (IOException) { /* o outro lado fechou o pipe */ }
         }
     }
 
@@ -116,12 +141,26 @@ internal static class Saida
         w.WriteString("type", "removed");
         w.WriteString("sessionId", id);
     });
+
+    public static void Lista(IEnumerable<string> ids) => Escrever(w =>
+    {
+        w.WriteString("type", "sessions");
+        w.WriteStartArray("ids");
+        foreach (var id in ids) w.WriteStringValue(id);
+        w.WriteEndArray();
+    });
+
+    public static void Atual(string? app) => Escrever(w =>
+    {
+        w.WriteString("type", "current");
+        if (app != null) w.WriteString("app", app);
+    });
 }
 
 /// <summary>
 /// Acompanha todas as sessões do SMTC e emite um snapshot a cada mudança.
 /// </summary>
-internal sealed class Leitor : IDisposable
+internal sealed class Leitor
 {
     readonly GlobalSystemMediaTransportControlsSessionManager _gerente;
     readonly object _trava = new();
@@ -129,27 +168,37 @@ internal sealed class Leitor : IDisposable
     readonly Timer _varredura;
     int _contador;
 
-    Leitor(GlobalSystemMediaTransportControlsSessionManager gerente)
+    public Leitor(GlobalSystemMediaTransportControlsSessionManager gerente)
     {
         _gerente = gerente;
         _gerente.SessionsChanged += (_, _) => Sincronizar();
-        _gerente.CurrentSessionChanged += (_, _) => EmitirTodas();
+        _gerente.CurrentSessionChanged += (m, _) =>
+        {
+            try { Saida.Atual(m.GetCurrentSession()?.SourceAppUserModelId); } catch { }
+        };
         Sincronizar();
 
         // Nem todo app dispara TimelinePropertiesChanged quando deveria.
-        // Uma varredura de 1 s relê só o que é barato (estado e linha do
-        // tempo) e emite apenas se algo mudou — é o que garante pausa e
-        // seek refletidos em menos de 1,5 s.
+        // Uma varredura de 1 s relê o que é barato (estado e linha do tempo)
+        // e emite só se algo relevante mudou — é o que garante pausa e seek
+        // refletidos em menos de 1,5 s.
         _varredura = new Timer(_ => Varrer(), null, 1000, 1000);
     }
 
-    public static Leitor Iniciar()
+    static bool Mesma(GlobalSystemMediaTransportControlsSession a, GlobalSystemMediaTransportControlsSession b)
     {
-        var gerente = GlobalSystemMediaTransportControlsSessionManager.RequestAsync()
-            .AsTask().GetAwaiter().GetResult();
-        return new Leitor(gerente);
+        try { return ReferenceEquals(a, b) || a.Equals(b); } catch { return false; }
     }
 
+    /// <summary>
+    /// Confere a lista de sessões: liga as novas, desliga as que sumiram e
+    /// manda a lista completa (o Noise descarta o que não estiver nela).
+    ///
+    /// Várias abas do Chrome têm o MESMO AppUserModelId, por isso o id é
+    /// `AUMID#n`. O `n` é um contador que a sessão guarda pela vida inteira,
+    /// e não a posição dela na lista: com a posição, fechar uma aba mudaria
+    /// o id das abas seguintes, e o Noise as veria como sessões novas.
+    /// </summary>
     void Sincronizar()
     {
         IReadOnlyList<GlobalSystemMediaTransportControlsSession> atuais;
@@ -158,24 +207,25 @@ internal sealed class Leitor : IDisposable
 
         var novas = new List<Rastreada>();
         var removidas = new List<Rastreada>();
+        List<string> ids;
         lock (_trava)
         {
             foreach (var s in atuais)
             {
-                if (_sessoes.Any(r => ReferenceEquals(r.Sessao, s) || r.Sessao.Equals(s))) continue;
-                var aumid = SeguroTexto(() => s.SourceAppUserModelId);
-                // várias abas do navegador têm o mesmo AUMID: o contador é
-                // o que separa uma aba da outra
+                if (_sessoes.Any(r => Mesma(r.Sessao, s))) continue;
+                string aumid;
+                try { aumid = s.SourceAppUserModelId ?? ""; } catch { aumid = ""; }
                 var r = new Rastreada(s, $"{aumid}#{++_contador}", aumid);
                 _sessoes.Add(r);
                 novas.Add(r);
             }
             foreach (var r in _sessoes.ToList())
             {
-                if (atuais.Any(s => ReferenceEquals(r.Sessao, s) || r.Sessao.Equals(s))) continue;
+                if (atuais.Any(s => Mesma(r.Sessao, s))) continue;
                 _sessoes.Remove(r);
                 removidas.Add(r);
             }
+            ids = _sessoes.Select(r => r.Id).ToList();
         }
 
         foreach (var r in removidas)
@@ -184,13 +234,7 @@ internal sealed class Leitor : IDisposable
             Saida.Removida(r.Id);
         }
         foreach (var r in novas) r.Ligar();
-    }
-
-    void EmitirTodas()
-    {
-        List<Rastreada> copia;
-        lock (_trava) copia = _sessoes.ToList();
-        foreach (var r in copia) r.Agendar();
+        Saida.Lista(ids);
     }
 
     void Varrer()
@@ -198,21 +242,6 @@ internal sealed class Leitor : IDisposable
         List<Rastreada> copia;
         lock (_trava) copia = _sessoes.ToList();
         foreach (var r in copia) r.ConferirTempo();
-    }
-
-    static string SeguroTexto(Func<string> f)
-    {
-        try { return f() ?? ""; } catch { return ""; }
-    }
-
-    public void Dispose()
-    {
-        _varredura.Dispose();
-        lock (_trava)
-        {
-            foreach (var r in _sessoes) r.Dispose();
-            _sessoes.Clear();
-        }
     }
 }
 
@@ -234,8 +263,8 @@ internal sealed class Rastreada : IDisposable
     string? _capaBase64, _capaMime;
     bool _midiaSuja = true;
 
-    // a última assinatura de tempo emitida, para a varredura não repetir
-    string _ultimaAssinatura = "";
+    // a última chave emitida: o que não mudou não sai de novo
+    string? _ultimaChave;
 
     public Rastreada(GlobalSystemMediaTransportControlsSession s, string id, string app)
     {
@@ -247,8 +276,8 @@ internal sealed class Rastreada : IDisposable
     public void Ligar()
     {
         Sessao.MediaPropertiesChanged += AoMudarMidia;
-        Sessao.PlaybackInfoChanged += AoMudar;
-        Sessao.TimelinePropertiesChanged += AoMudar;
+        Sessao.PlaybackInfoChanged += AoMudarPlayback;
+        Sessao.TimelinePropertiesChanged += AoMudarTempo;
         Agendar();
     }
 
@@ -258,7 +287,8 @@ internal sealed class Rastreada : IDisposable
         Agendar();
     }
 
-    void AoMudar(GlobalSystemMediaTransportControlsSession s, object a) => Agendar();
+    void AoMudarPlayback(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs a) => Agendar();
+    void AoMudarTempo(GlobalSystemMediaTransportControlsSession s, TimelinePropertiesChangedEventArgs a) => Agendar();
 
     /// <summary>
     /// Junta rajadas: troca de faixa dispara os três eventos quase juntos, e
@@ -274,15 +304,18 @@ internal sealed class Rastreada : IDisposable
         }
     }
 
-    /// <summary>Releitura barata de estado e tempo; emite só se mudou.</summary>
+    /// <summary>Releitura barata de estado e tempo; agenda emissão só se mudou.</summary>
     public void ConferirTempo()
     {
         try
         {
-            var assinatura = AssinaturaTempo(Ler());
-            string anterior;
-            lock (_trava) anterior = _ultimaAssinatura;
-            if (assinatura != anterior) Agendar();
+            var t = Ler();
+            string? chaveMidia;
+            lock (_trava) chaveMidia = _ultimaChave == null ? null : ChaveMidia();
+            if (chaveMidia == null) return;
+            string? anterior;
+            lock (_trava) anterior = _ultimaChave;
+            if (Chave(chaveMidia, t) != anterior) Agendar();
         }
         catch { /* sessão sumindo: o SessionsChanged cuida */ }
     }
@@ -316,8 +349,19 @@ internal sealed class Rastreada : IDisposable
         return new Tempo(status, Math.Max(0, posicao), Math.Max(0, duracao), atualizado, taxa);
     }
 
-    static string AssinaturaTempo(Tempo t) =>
-        $"{t.Status}|{t.PosicaoMs}|{t.DuracaoMs}|{t.AtualizadoEm}|{t.Taxa}";
+    string ChaveMidia() => $"{_titulo}|{_artista}|{_album}|{_capaHash}";
+
+    /// <summary>
+    /// O que conta como "mudou".
+    ///
+    /// Pausado, o Spotify republica o mesmo snapshot a cada ~4,5 s com só o
+    /// LastUpdatedTime diferente — ruído puro de IPC, então fora de
+    /// "playing" o carimbo não entra na chave. Tocando, entra: mesma
+    /// posição com carimbo novo é informação (a posição parou), e o Noise
+    /// precisa dela para desconfiar da linha do tempo.
+    /// </summary>
+    static string Chave(string midia, Tempo t) =>
+        $"{midia}|{t.Status}|{t.PosicaoMs}|{t.DuracaoMs}|{t.Taxa}|{(t.Status == "playing" ? t.AtualizadoEm : 0)}";
 
     void Emitir()
     {
@@ -333,7 +377,10 @@ internal sealed class Rastreada : IDisposable
             string? capaHash, capaMime;
             lock (_trava)
             {
-                _ultimaAssinatura = AssinaturaTempo(t);
+                var chave = Chave(ChaveMidia(), t);
+                if (chave == _ultimaChave) return;   // dedupe
+                _ultimaChave = chave;
+
                 titulo = _titulo; artista = _artista; album = _album;
                 capaHash = _capaHash; capaMime = _capaMime;
                 // a capa vai uma vez por hash: depois disso só o hash viaja
@@ -369,6 +416,7 @@ internal sealed class Rastreada : IDisposable
         }
         catch (Exception e)
         {
+            // uma sessão com problema não derruba o processo inteiro
             Saida.Erro($"{Id}: {e.Message}");
         }
     }
@@ -434,8 +482,8 @@ internal sealed class Rastreada : IDisposable
         try
         {
             Sessao.MediaPropertiesChanged -= AoMudarMidia;
-            Sessao.PlaybackInfoChanged -= AoMudar;
-            Sessao.TimelinePropertiesChanged -= AoMudar;
+            Sessao.PlaybackInfoChanged -= AoMudarPlayback;
+            Sessao.TimelinePropertiesChanged -= AoMudarTempo;
         }
         catch { }
     }

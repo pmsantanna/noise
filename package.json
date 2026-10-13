@@ -10,8 +10,8 @@
     "build": "vite build",
     "prestart": "vite build",
     "start": "electron .",
-    "sidecar:build": "dotnet publish sidecar -c Release -o sidecar/dist",
-    "package": "npm run sidecar:build && vite build && electron-builder --win",
+    "build:sidecar": "node scripts/build-sidecar.mjs",
+    "package": "npm run build:sidecar && vite build && electron-builder --win",
     "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {
@@ -42,7 +42,7 @@
     ],
     "extraResources": [
       {
-        "from": "sidecar/dist",
+        "from": "sidecar/bin/publish",
         "to": "sidecar",
         "filter": [
           "NoiseNowPlaying.exe"

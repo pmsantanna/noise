@@ -130,24 +130,28 @@ let falhaWeb = null
  * O executável do sidecar.
  *
  * Empacotado, ele vai em `resources/sidecar` (extraResources do
- * electron-builder). Em desenvolvimento, em `sidecar/dist`, onde o
- * `npm run sidecar:build` o deixa. `NOISE_SIDECAR` aponta outro — um
+ * electron-builder). Em desenvolvimento, em `sidecar/bin/publish`, onde o
+ * `npm run build:sidecar` o deixa. `NOISE_SIDECAR` aponta outro — um
  * `.js` roda com o Node do próprio Electron, o que permite testar o fluxo
  * inteiro com um sidecar falso em qualquer sistema.
+ *
+ * O sidecar recebe `--parent <pid>` e sai sozinho se o Noise morrer sem
+ * passar pelo before-quit (crash, Gerenciador de Tarefas).
  */
 function comandoSidecar() {
+  const pai = ['--parent', String(process.pid)]
   const forcado = process.env.NOISE_SIDECAR
   if (forcado) {
     if (/\.c?js$/i.test(forcado)) {
-      return { cmd: process.execPath, args: [path.resolve(forcado)], env: { ELECTRON_RUN_AS_NODE: '1' } }
+      return { cmd: process.execPath, args: [path.resolve(forcado), ...pai], env: { ELECTRON_RUN_AS_NODE: '1' } }
     }
-    return { cmd: forcado, args: [] }
+    return { cmd: forcado, args: pai }
   }
   if (process.platform !== 'win32') return null
   const exe = app.isPackaged
     ? path.join(process.resourcesPath, 'sidecar', 'NoiseNowPlaying.exe')
-    : path.join(__dirname, '..', 'sidecar', 'dist', 'NoiseNowPlaying.exe')
-  return fs.existsSync(exe) ? { cmd: exe, args: [] } : { missing: true }
+    : path.join(app.getAppPath(), 'sidecar', 'bin', 'publish', 'NoiseNowPlaying.exe')
+  return fs.existsSync(exe) ? { cmd: exe, args: pai } : { missing: true, path: exe }
 }
 
 function ligarFontes() {
@@ -228,7 +232,6 @@ function iniciarNowPlaying() {
     onEvent: (evt) => np.onSidecarEvent(evt),
     onReset: () => np.onSidecarReset(),
     onState: () => refreshTray(),
-    log: (d) => console.warn('[smtc]', JSON.stringify(d)),
   })
 }
 
@@ -404,8 +407,8 @@ const ESTADO_SMTC = {
   starting: 'System media: starting…',
   running: 'System media: on',
   restarting: 'System media: restarting…',
-  unsupported: 'System media: needs Windows 10 1809 or later',
-  missing: 'System media: sidecar not built (npm run sidecar:build)',
+  unsupported: 'System media: not available on this Windows (needs 10 1809+)',
+  missing: 'System media: sidecar not built (npm run build:sidecar)',
   unavailable: 'System media: Windows only',
 }
 
@@ -666,6 +669,10 @@ ipcMain.on('ui:state', (_e, state) => {
   Object.assign(ui, resto)
   refreshTray()
 })
+
+// estado atual quando o renderer carrega ou recarrega (o push do
+// did-finish-load pode chegar antes de o React assinar os canais)
+ipcMain.handle('np:get', () => ({ np: np.current(), lyrics: np.currentLyrics() }))
 
 ipcMain.handle('settings:get', () => cfg())
 ipcMain.handle('settings:set', (_e, parcial) => aplicarConfig(parcial || {}))

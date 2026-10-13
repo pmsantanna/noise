@@ -2,6 +2,19 @@
 
 This doc maps the spec "Now Playing do Windows, Letras universais e Skin CD Case" (2026-10-13) to the code: the sources, the data contracts, the states, the edge cases, and where the code departs from the spec and why. The earlier doc (LRCLIB retry, error messages, Spotify connection) is folded in. Those decisions still hold.
 
+## Fix spec (2026-10-13): causes and what changed
+
+| # | Cause | Fix |
+| --- | --- | --- |
+| 1 | NuGet sees only the offline Visual Studio source → NU1101 | `sidecar/nuget.config` adds nuget.org under its own key; `npm run build:sidecar` explains NU1101 and the proxy variables when it happens |
+| 2 | Restore asks for ILLink and AspNetCore packages | Trimming and AOT off, `Microsoft.NET.Sdk`. The real cause of those two packages was self-contained + RID (all runtime packs) and the single-file analyzer (ILLink); `DisableTransitiveFrameworkReferenceDownloads` and `EnableSingleFileAnalyzer=false` remove them. Restore now needs only the win-x64 runtime and the Windows SDK projection |
+| 3 | Nothing started the exe or read its stdout | The main process already spawned it, but from `sidecar/dist/`. The publish the spec uses goes to `sidecar/bin/publish/`, so the app found nothing. It also logged nothing, apart from one line in the tray. It now looks in `bin/publish`, logs `[smtc] iniciando <path>` or `[smtc] exe não encontrado: <path>`, and reads with `readline` |
+| 4 | No session choice, normalization, lyrics or IPC | Already in place (`sessions.js`, `normalize.js`, `lyricsClient.js`, `nowPlaying.js`, `np:update` / `lyrics:update`), but unreachable because of 3. Added `np:get` for the state on renderer (re)load, and the `sessions` list event |
+| 5 | Paused Spotify re-emits every ~4.5 s | Dedupe in the sidecar; outside `playing`, `lastUpdatedAt` alone isn't a change |
+| 6 | Node's `fetch` ignores the system proxy | Already `net.fetch` first (`rede.js`). `/get` now runs only with album and duration (LRCLIB requires both), so plain YouTube goes straight to `/search` |
+
+Also: exit code 2 for "no SMTC" (no restart), `--parent <pid>` so the sidecar never outlives the app, and stdin no longer used.
+
 ## Sources
 
 | Source | Module | Platform | Notes |
@@ -15,12 +28,17 @@ All sources converge in `electron/nowPlaying.js` into one `NowPlaying`.
 ### The sidecar
 
 - `GlobalSystemMediaTransportControlsSessionManager.RequestAsync()`, then `SessionsChanged` and `CurrentSessionChanged`. For each session: `MediaPropertiesChanged`, `PlaybackInfoChanged` and `TimelinePropertiesChanged`.
-- Every event emits a **full snapshot** of the session, debounced 60 ms (a track change fires all three events at once). A 1 s sweep re-reads the cheap state (status and timeline) and emits only on change, because not every app fires `TimelinePropertiesChanged`.
+- Every event emits a **full snapshot** of the session, debounced 60 ms (a track change fires all three events at once). A 1 s sweep re-reads the cheap state (status and timeline), because not every app fires `TimelinePropertiesChanged`.
+- **Dedupe:** a snapshot goes out only if something changed. Outside `playing`, `lastUpdatedAt` doesn't count as a change. Paused, Spotify republishes the same snapshot every ~4.5 s with only that timestamp moving, and that noise stops in the sidecar. While playing it does count: the same position with a fresh timestamp means the position stopped, and the main process needs that signal to distrust the timeline.
+- The manager and the reader live in **static fields**. A local would let the GC collect the manager, and events would stop arriving after a while. `Main` ends in `await Task.Delay(Timeout.Infinite)`.
 - Media properties, including the thumbnail stream, are re-read only after `MediaPropertiesChanged`. Artwork goes as base64 only when its SHA-1 changes. After that, only `artworkHash` travels.
-- `sessionId` is `AUMID#n`. Several browser tabs share one AUMID, and the counter is what tells them apart.
+- `sessionId` is `AUMID#n`. Several browser tabs share one AUMID, and `n` is what tells them apart. It is a counter the session keeps for life, not its position in `GetSessions()`: with the position, closing a tab would renumber the tabs after it, and the main process would see them as new sessions (losing their "changed state last" order).
+- After every change in the session list it emits `sessions` with all live ids, and the main process drops any id missing from it. `current` (the session Windows considers current) is informational.
 - `lastUpdatedAt` is `0` when SMTC has no `LastUpdatedTime` (it reports `DateTimeOffset.MinValue`, the year 1601). The main process reads 0 as "don't extrapolate".
-- Heartbeat every 5 s. Exit code **3** means Windows older than 1809. EOF on stdin means exit 0: the sidecar dies with the app.
-- Build: `npm run sidecar:build` (`dotnet publish`, self-contained, single file, trimmed, compressed). The output is **10.7 MB**, within the 20 MB installer budget, and cross-compiles from Linux with `EnableWindowsTargeting`.
+- Heartbeat every 5 s. Exit code **2** means SMTC isn't available (`RequestAsync` failed, Windows older than 1809, N editions). The main process doesn't restart it after that.
+- `--parent <pid>`: the sidecar checks every 2 s and exits when Noise is gone. Normal quit kills it in `before-quit`; this covers a crash or the Task Manager. stdin is not used.
+- stdout carries only JSON (UTF-8, auto-flush). Anything for debugging goes to stderr, which the main process logs as `[smtc:stderr]`.
+- **Build:** `npm run build:sidecar` → `sidecar/bin/publish/NoiseNowPlaying.exe`. The project is `Microsoft.NET.Sdk`, `net10.0-windows10.0.19041.0`, self-contained single file, compressed, **not trimmed** (trimming breaks the WinRT projections). Two properties keep restore down to the packages actually used: `DisableTransitiveFrameworkReferenceDownloads` (otherwise self-contained + RID downloads the AspNetCore and WindowsDesktop runtime packs) and `EnableSingleFileAnalyzer=false` (otherwise it pulls `Microsoft.NET.ILLink.Tasks`). `sidecar/nuget.config` adds nuget.org under its own key, so a globally disabled "nuget.org" doesn't affect it. The output is **~42 MB**.
 
 ### Supervisor (`electron/smtc.js`)
 
@@ -28,8 +46,8 @@ All sources converge in `electron/nowPlaying.js` into one `NowPlaying`.
 | --- | --- | --- |
 | `starting` / `running` | Up | System media: on |
 | `restarting` | Died or went silent for 10 s; next attempt after 1, 2, 4, 8, 16, 30 s (resets after 60 s of stable life) | restarting… |
-| `unsupported` | Exit code 3 | needs Windows 10 1809 or later |
-| `missing` | `sidecar/dist/NoiseNowPlaying.exe` (dev) or `resources/sidecar/…` (packaged) not found | sidecar not built |
+| `unsupported` | Exit code 2 | not available on this Windows |
+| `missing` | `sidecar/bin/publish/NoiseNowPlaying.exe` (dev) or `resources/sidecar/…` (packaged) not found; logs `[smtc] exe não encontrado: <path>` | sidecar not built |
 | `unavailable` | Not Windows | Windows only |
 
 `NOISE_SIDECAR=<script.js | exe>` replaces the sidecar. A `.js` file runs under Electron's own Node.
@@ -112,6 +130,8 @@ These are unchanged from the earlier spec. `classify()` sorts each response into
 ```typescript
 type SidecarEvent =
   | { type: 'session'; session: SmtcSession }
+  | { type: 'sessions'; ids: string[] }     // full list; anything missing is dropped
+  | { type: 'current'; app?: string }       // informational
   | { type: 'removed'; sessionId: string }
   | { type: 'heartbeat'; ts: number }
   | { type: 'error'; message: string };
@@ -169,6 +189,7 @@ type Lyrics =
 | Channel | Direction | Payload |
 | --- | --- | --- |
 | `np:update` | main → renderer | `NowPlaying \| null`, sent only when something changed |
+| `np:get` | renderer → main | `{ np, lyrics }`: current state when the renderer loads or reloads |
 | `lyrics:update` | main → renderer | `{ trackKey, status, lyrics: Lyrics \| null, offsetMs, reason?, debug? }` |
 | `lyrics:offset` | renderer → main | `{ trackKey, offsetMs }` → saved value |
 | `np:pin-source` | renderer → main | `app \| null` |
@@ -218,7 +239,10 @@ type SkinFrame = {                 // App's frameRef, written once per frame
 | Vlog, live, podcast | `confidence < 0.5` or `stream`: no lookup, title only | `normalize`, `nowPlaying` |
 | Spotify on both sources | Web API wins | `escolherFonte` |
 | Sidecar hangs or disappears | 10 s without a line → killed; restarts after 1 s … 30 s; the skin keeps running without track data | `smtc.js` |
-| Windows older than 1809 | Exit code 3, feature off, the tray says so | sidecar, `smtc.js` |
+| Windows older than 1809, N edition | Exit code 2, feature off, the tray says so | sidecar, `smtc.js` |
+| Spotify paused | No repeated snapshots: outside `playing`, `lastUpdatedAt` alone isn't a change | sidecar |
+| Noise crashes or is killed | The sidecar sees its `--parent` gone and exits within 2 s | sidecar |
+| Company proxy | LRCLIB is reached through `net.fetch` (Chromium, system proxy), with Node's `fetch` as fallback | `rede.js` |
 | LRCLIB down or 429 | `unavailable`, not cached; retried silently once, and again the next time the track plays | `lyricsClient` |
 | Track changes mid-lookup | Request aborted; a late answer is dropped by `trackKey` | `lyricsClient` |
 | Wrong timestamps | `[` / `]` per track, persisted | `lyricsStore` |
@@ -238,7 +262,7 @@ The development environment is Linux, so anything that needs real SMTC was check
 | Live / lofi radio doesn't trigger a lookup | `normalize` and `nowPlaying` tests |
 | Killing the sidecar → back on its own in ≤ 10 s | Supervisor tests with a fake sidecar (silent → killed and restarted; crash → backoff) |
 | Spotify Web API flow unchanged | Same `spotify.js` (plus artwork); orchestrator test with the Web API connected |
-| Installer grows ≤ 20 MB | Sidecar is 10.7 MB uncompressed; R3F and drei add ~80 KB gzipped to a lazily loaded chunk |
+| Installer grows ≤ 20 MB | **Not met since the fix spec:** with trimming off, the sidecar is ~42 MB. R3F and drei add ~80 KB gzipped to a lazily loaded chunk |
 | CD Case: no .glb / .gltf / .obj / HDRI | All geometry and textures are generated in code; environment comes from `Lightformer`s |
 | Refraction of the disc, linear highlights on the edges | Checked in Chromium (SwiftShader) screenshots |
 | Lid spring, drag with inertia, return to pose | Implemented; spring checked in screenshots. **Needs a real GPU** for feel |

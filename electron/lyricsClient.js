@@ -173,8 +173,9 @@ function comoLetra(r) {
  *
  * A consulta exata casa a assinatura completa — título, artista, álbum e
  * duração — e é a que devolve a gravação certa quando os catálogos
- * concordam. Sem duração ela nem é feita: o LRCLIB casa a exata pela
- * duração, e sem ela o pedido só erraria. Quando a exata não traz letra
+ * concordam. Sem álbum ou sem duração ela nem é feita: o `/get` do
+ * LRCLIB exige os dois, e o YouTube comum não publica álbum — o pedido só
+ * erraria. Quando a exata não traz letra
  * sincronizada vale a busca por texto, com os candidatos pontuados por
  * `pickBest`.
  *
@@ -192,7 +193,7 @@ function comoLetra(r) {
  */
 async function lookup({ title, artist, album, durationMs }, ctx) {
   let exato = null
-  if (Number(durationMs) > 0) {
+  if (album && Number(durationMs) > 0) {
     const q = new URLSearchParams({
       track_name: title,
       artist_name: artist,

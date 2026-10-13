@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('noise', {
   setSkin: (id) => ipcRenderer.invoke('skin:set', id),
 
   /** Now playing e letra, empurrados pelo processo principal. */
+  getState: () => ipcRenderer.invoke('np:get'),
   onNowPlaying: (fn) => ouvir('np:update', fn),
   onLyrics: (fn) => ouvir('lyrics:update', fn),
   setLyricsOffset: (trackKey, offsetMs) => ipcRenderer.invoke('lyrics:offset', { trackKey, offsetMs }),

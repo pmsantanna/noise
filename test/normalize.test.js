@@ -19,6 +19,12 @@ const CASOS = [
   [{ app: 'Chrome', title: 'lofi hip hop radio - beats to relax', artist: 'Lofi Girl', durationMs: 0 },
     'Lofi Girl', null, 'stream', false],
 
+  // spec de correção (2026-10-13)
+  [{ app: 'Spotify.exe', title: 'The Offering', artist: 'Sleep Token', durationMs: 4 * MIN },
+    'Sleep Token', 'The Offering', 'track', true],
+  [{ app: 'chrome.exe', title: 'Song (feat. Y) [Official Audio]', artist: 'Z', durationMs: 3 * MIN },
+    'Z', 'Song', 'track', true],
+
   // fonte confiável: os campos ficam como vieram
   [{ app: 'Spotify.exe', title: 'Get Lucky (feat. Pharrell Williams)', artist: 'Daft Punk', durationMs: 4 * MIN },
     'Daft Punk', 'Get Lucky (feat. Pharrell Williams)', 'track', true],
@@ -72,6 +78,11 @@ for (const [entrada, artista, titulo, tipo, busca] of CASOS) {
     assert.equal(r.kind === 'track' && r.confidence >= 0.5, busca, `confiança ${r.confidence}`)
   })
 }
+
+test('normalize: feat. dentro de colchete de vídeo vai para featuring', () => {
+  const r = normalize({ app: 'chrome.exe', title: 'Song (feat. Y) [Official Audio]', artist: 'Z', durationMs: 3 * MIN })
+  assert.deepEqual(r.featuring, ['Y'])
+})
 
 test('normalize: feat vai para featuring, não para o título', () => {
   const r = normalize({ app: 'Chrome', title: 'Anitta - Envolver (feat. Fulano & Beltrana)', artist: 'Anitta', durationMs: 3 * MIN })

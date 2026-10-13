@@ -3,34 +3,47 @@
   <!--
     Leitor do SMTC do Windows para o Noise.
 
-    net8.0-windows10.0.17763.0: a API GlobalSystemMediaTransportControls
-    existe desde o Windows 10 1809 (build 17763), e é esse o piso. Abaixo
-    dele o programa sai com o código 3 em vez de quebrar.
+    Microsoft.NET.Sdk, nunca Sdk.Web: o Web puxa os pacotes do AspNetCore
+    para o restore, e numa máquina sem nuget.org o publish morre em NU1101.
 
-    Self-contained e single-file para o instalador não depender de runtime
-    .NET instalado na máquina; trimmed e comprimido para caber no
-    orçamento de tamanho do instalador.
+    O sufixo -windows10.0.19041.0 é o que traz as projeções WinRT
+    (Windows.Media.Control); sem ele o namespace não existe. O piso de
+    execução continua sendo o 1809 (17763), que é onde a API nasceu.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0-windows10.0.17763.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
     <AssemblyName>NoiseNowPlaying</AssemblyName>
     <RootNamespace>NoiseNowPlaying</RootNamespace>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- permite compilar para Windows a partir de outro sistema (CI, Linux) -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
 
+    <!-- Publish: um único .exe, sem precisar de .NET instalado na máquina -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
+    <!-- compressão não mexe no código, só no empacotamento: o exe cai pela metade -->
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
-    <PublishTrimmed>true</PublishTrimmed>
-    <TrimMode>partial</TrimMode>
     <DebugType>none</DebugType>
-    <UseSystemResourceKeys>true</UseSystemResourceKeys>
-    <EventSourceSupport>false</EventSourceSupport>
+
+    <!-- Trimming quebra as projeções WinRT: desligado. AOT também. -->
+    <PublishTrimmed>false</PublishTrimmed>
+    <PublishAot>false</PublishAot>
+
+    <!--
+      Sem estas duas, o restore pede pacotes que o sidecar nem usa — e numa
+      máquina sem nuget.org é exatamente aí que o NU1101 aparece:
+      - com RuntimeIdentifier + SelfContained, o SDK baixa os runtime packs
+        de TODOS os frameworks compartilhados (AspNetCore, WindowsDesktop);
+      - com PublishSingleFile, liga o analisador de single-file, que vem no
+        pacote Microsoft.NET.ILLink.Tasks (o mesmo do trimming).
+    -->
+    <DisableTransitiveFrameworkReferenceDownloads>true</DisableTransitiveFrameworkReferenceDownloads>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
   </PropertyGroup>
 
 </Project>

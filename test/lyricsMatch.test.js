@@ -29,7 +29,7 @@ test('parseLrc: carimbos repetidos, frações de 1 a 3 dígitos, ordem por tempo
   ])
 })
 
-const ALVO = { title: 'Get Lucky', artist: 'Daft Punk', durationMs: 248000 }
+const ALVO = { title: 'Get Lucky', artist: 'Daft Punk', album: 'Random Access Memories', durationMs: 248000 }
 const cand = (o) => ({ trackName: 'Get Lucky', artistName: 'Daft Punk', duration: 248, syncedLyrics: '[00:01.00]x', ...o })
 
 test('pickBest: mais de 5 s de diferença é outra gravação', () => {
@@ -95,6 +95,13 @@ test('lookup: exata só com simples procura sincronizada antes de se contentar',
 test('lookup: instrumental', async () => {
   const { fetch } = fetchDe([['/get', resp(200, { instrumental: true })], ['/search', resp(200, [])]])
   assert.deepEqual(await lookup(ALVO, { fetch }), { kind: 'instrumental' })
+})
+
+test('lookup: sem álbum (YouTube comum) pula a exata — o /get exige álbum', async () => {
+  const { fetch, urls } = fetchDe([['/search', resp(200, [cand({})])]])
+  const r = await lookup({ ...ALVO, album: '' }, { fetch })
+  assert.equal(r.kind, 'synced')
+  assert.deepEqual(urls.map((u) => u.split('?')[0].split('/').pop()), ['search'])
 })
 
 test('lookup: sem duração pula a exata e vai direto à busca', async () => {

@@ -12,7 +12,9 @@ export default function NowPlayingStrip({ frameRef, np, lyr, settings, placement
   if (!np || np.kind === 'ad') return null
 
   const comLetra = placement === 'below' && settings.showLyrics && np.kind === 'track'
-  const titulo = np.artist ? <><b>{np.artist}</b> · {np.title}</> : np.title
+  // o featuring fica fora da busca, mas a tela mostra
+  const feat = np.featuring && np.featuring.length ? ` (feat. ${np.featuring.join(', ')})` : ''
+  const titulo = np.artist ? <><b>{np.artist}</b> · {np.title}{feat}</> : `${np.title}${feat}`
 
   return (
     <section className={`np${mover ? ' mover' : ''}`} {...(mover || {})}>

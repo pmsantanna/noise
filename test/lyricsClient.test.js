@@ -17,8 +17,8 @@ const { createLyricsStore } = require('../electron/lyricsStore')
  * ------------------------------------------------------------------ */
 
 const LRC = '[00:01.00]primeira\n[00:02.00]segunda'
-const FAIXA = { title: '505', artist: 'Nessa Barrett', album: '', durationMs: 180000 }
-const OUTRA = { title: 'Outra', artist: 'Alguém', album: '', durationMs: 200000 }
+const FAIXA = { title: '505', artist: 'Nessa Barrett', album: 'Young Forever', durationMs: 180000 }
+const OUTRA = { title: 'Outra', artist: 'Alguém', album: 'Disco', durationMs: 200000 }
 
 function resp(status, body = null, headers = {}) {
   return {

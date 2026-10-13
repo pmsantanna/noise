@@ -121,7 +121,7 @@ Noise knows what is playing in **any** Windows player, not only Spotify — YouT
 
 **The operating system already knows.** It is what draws the media overlay that pops up with the volume and media keys: SMTC, `GlobalSystemMediaTransportControlsSessionManager`, available since Windows 10 1809. Every app that integrates with it publishes a session — title, artist, album, artwork, status, position — and Chrome, Edge, Spotify and VLC all do.
 
-**Electron cannot speak WinRT, so a sidecar does.** `sidecar/` is a small C# program (.NET 8, self-contained single file, trimmed: about 11 MB) that subscribes to the session manager and every session's media, playback and timeline events, and prints one JSON line per event to stdout — always a full snapshot of the session, never a diff, so a lost line never leaves anything half-updated. Artwork goes as base64 only when its hash changes. It beats every 5 s, exits with code 3 on Windows older than 1809, and exits by itself when its stdin closes, so it can never outlive the app. The main process supervises it (`electron/smtc.js`): 10 s without a line and it is presumed stuck and killed; any death is followed by a restart after 1, 2, 4, 8, 16, then 30 s. It replaced the previous PowerShell loop, which could only see Spotify and paid process start-up for every line.
+**Electron cannot speak WinRT, so a sidecar does.** `sidecar/` is a small C# program (.NET 10, self-contained single file, about 42 MB — untrimmed, because trimming breaks the WinRT projections) that subscribes to the session manager and every session's media, playback and timeline events, and prints one JSON line per event to stdout — always a full snapshot of the session, never a diff, so a lost line never leaves anything half-updated. Artwork goes as base64 only when its hash changes. Unchanged snapshots are not repeated — paused, Spotify republishes the same one every ~4.5 s with only the timestamp changed, and that stays in the sidecar. It beats every 5 s, exits with code 2 where SMTC does not exist (Windows older than 1809, N editions), and gets `--parent <pid>` so it exits by itself if the app dies without closing it. Nobody opens the exe by hand: the main process starts it with `spawn`, reads it with `readline` and supervises it (`electron/smtc.js`): 10 s without a line and it is presumed stuck and killed; any death is followed by a restart after 1, 2, 4, 8, 16, then 30 s; quitting Noise ends it. It replaced the previous PowerShell loop, which could only see Spotify and paid process start-up for every line.
 
 **Which session wins** (`electron/sessions.js`) — the one that is *Playing*; on a tie, the one that changed state most recently; with nothing playing, the last one paused is kept for 30 s and then hidden. `changing` — the instant between two tracks — inherits the previous status, otherwise another tab that is also playing would steal the slot for a frame. Each browser tab is its own session. One app can be pinned (only the browser, say) and any can be ignored (Discord, Teams).
 
@@ -144,7 +144,7 @@ Confidence under 0.5 — a vlog, a podcast — shows the title and skips the loo
 
 **Lyrics come from LRCLIB.** Chosen for being genuinely open — no key, no signup, and it returns LRC with timestamps (`syncedLyrics`), plain text (`plainLyrics`) and an `instrumental` flag. Musixmatch, the one Spotify itself uses, gives only an excerpt on its free tier and forbids synced display.
 
-The chain: the local cache answers first; then `GET /api/get` with title, artist, album and duration (skipped when there is no duration — the exact lookup matches on it); then `GET /api/search` on title and artist, with each candidate scored. Synced wins over everything, then instrumental, then plain. Nothing anywhere becomes *no lyrics* and is not looked up again for 24 h.
+The chain: the local cache answers first; then `GET /api/get` with title, artist, album and duration (only when both album and duration exist — LRCLIB requires them, and plain YouTube publishes no album); then `GET /api/search` on title and artist, with each candidate scored. Synced wins over everything, then instrumental, then plain. Nothing anywhere becomes *no lyrics* and is not looked up again for 24 h.
 
 **Duration is the strongest signal.** Spelling varies between catalogues, but the same recording runs the same length in both. Within 2 s is a strong match, within 5 s acceptable, beyond that a different recording — live, extended, radio edit — whose timings are useless however well the title matches. Title and artist then each need Jaro-Winkler ≥ 0.85 after lower-casing and stripping accents and punctuation; an artist list ("Daft Punk, Pharrell Williams") matches any of its names. On a tie, synced lyrics win.
 
@@ -347,15 +347,29 @@ Two processes start: Vite on 5173 and Electron pointing at it. Edits to `src/` h
 
 `npm start` is the other way in: no dev server, Electron loads the built `dist/`. Since `dist/` is gitignored, a fresh pull leaves a stale one behind and you get the previous build with none of your changes — so `start` rebuilds first.
 
-The now-playing sidecar is a .NET 8 program, built once:
+The now-playing sidecar is a .NET 10 program. Build it once, and again only when the C# changes:
 
 ```bash
-npm run sidecar:build      # needs the .NET 8 SDK; output in sidecar/dist/
+npm run build:sidecar      # needs the .NET 10 SDK; output in sidecar/bin/publish/
 ```
+
+`npm run dev` starts it by itself from there — nothing is opened by hand. The script closes any running `NoiseNowPlaying.exe` first (a file in use breaks the publish). `sidecar/nuget.config` adds nuget.org for this project, because a machine that only sees *Microsoft Visual Studio Offline Packages* fails restore with NU1101. Behind a corporate proxy, set `HTTP_PROXY`/`HTTPS_PROXY` in the same terminal before building. To check the sidecar alone, run the exe in a terminal and play something: one JSON line per change.
 
 It cross-compiles from any OS (`EnableWindowsTargeting`), but it only runs on Windows. Without it, the tray says so and everything else works — the skins, audio, and the Spotify Web API. `NOISE_SIDECAR=path/to/fake.js` runs any script that speaks the same protocol in its place, which is how the whole flow can be exercised on a machine without SMTC (`test/fixtures/fakeSidecar.js` is one). `NOISE_DEBUG=1` puts technical failure details in tooltips.
 
-To package a Windows installer (builds the sidecar too and ships it in `resources/sidecar/`):
+**What the `npm run dev` terminal tells you:**
+
+| Log | Meaning | What to do |
+| --- | --- | --- |
+| `[smtc] exe não encontrado: …` | The sidecar was never built | `npm run build:sidecar` |
+| `[smtc] spawn falhou (caminho errado?)` | The exe exists but did not start | Check the path in the log; run the exe by hand |
+| `[smtc] saiu com código 2` | No SMTC on this Windows | `winver`: needs 10 1809+, not an N edition without the Media Feature Pack |
+| `[smtc] sem heartbeat, reiniciando` | The sidecar hung | Run the exe in a terminal and read the error |
+| `[smtc] linha inválida: …` | Something other than JSON on its stdout | Debug output goes to stderr, never stdout |
+| `[lyrics] … HTTP 429` | LRCLIB rate limit | Wait; the cache avoids repeats |
+| `[lyrics] … net::ERR_PROXY…` / `ERR_TUNNEL…` | The network blocks LRCLIB | Try off VPN, or ask for `lrclib.net` to be allowed |
+
+To package a Windows installer (builds the sidecar too and ships it in `resources/sidecar/` — note that the untrimmed sidecar adds about 42 MB):
 
 ```bash
 npm run package
@@ -430,4 +444,4 @@ Themes live in `shared/themes.json`, not in a module, because the tray menu need
 
 ## Stack
 
-Electron 31 · React 18 · Three.js · React Three Fiber + drei (CD Case) · Vite · Web Audio API · .NET 8 (SMTC sidecar)
+Electron 31 · React 18 · Three.js · React Three Fiber + drei (CD Case) · Vite · Web Audio API · .NET 10 (SMTC sidecar)
