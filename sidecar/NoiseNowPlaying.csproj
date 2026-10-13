@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Leitor do SMTC do Windows para o Ruido.
+    Leitor do SMTC do Windows para o Noise.
 
     net8.0-windows10.0.17763.0: a API GlobalSystemMediaTransportControls
     existe desde o Windows 10 1809 (build 17763), e é esse o piso. Abaixo

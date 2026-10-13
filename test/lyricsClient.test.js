@@ -326,7 +326,7 @@ test('repetir uma faixa já carregada não vai ao LRCLIB', async () => {
   c.track(OUTRA); await ate(() => eventos.length === 2)
   const antes = chamadas.length
 
-  const estado = c.track({ ...FAIXA, durationMs: FAIXA.durationMs + 300 })   // ruído de ms do SMTC
+  const estado = c.track({ ...FAIXA, durationMs: FAIXA.durationMs + 300 })   // variação de ms do SMTC
   assert.equal(st(estado), 'synced')
   assert.equal(estado.lyrics.lines.length, 2)
   assert.equal(chamadas.length, antes)

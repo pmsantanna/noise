@@ -1,4 +1,4 @@
-// Leitor do "now playing" do Windows para o Ruido.
+// Leitor do "now playing" do Windows para o Noise.
 //
 // Lê o SMTC (System Media Transport Controls) — a mesma fonte que desenha o
 // painel de mídia do próprio Windows — e imprime um JSON por linha no
@@ -262,7 +262,7 @@ internal sealed class Rastreada : IDisposable
 
     /// <summary>
     /// Junta rajadas: troca de faixa dispara os três eventos quase juntos, e
-    /// três snapshots iguais em sequência seriam só ruído no pipe.
+    /// três snapshots iguais em sequência seriam só lixo no pipe.
     /// </summary>
     public void Agendar()
     {

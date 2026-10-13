@@ -32,7 +32,7 @@ export function extrapolar(a, agora) {
  *
  * - faixa nova: âncora nova, sem animação;
  * - mesma faixa, mesmo estado, diferença menor que o tremor: fica a velha
- *   (reancorar por 80 ms de ruído faria a linha ativa voltar e avançar
+ *   (reancorar por 80 ms de tremor faria a linha ativa voltar e avançar
  *   na fronteira entre duas linhas);
  * - diferença maior que 1,5 s: foi seek — âncora nova, sem animação;
  * - o resto: âncora nova, com animação normal.

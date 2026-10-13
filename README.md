@@ -1,6 +1,6 @@
-# Ruído
+# Noise
 
-A chrome orb that sits in the corner of your screen and listens to whatever your machine is playing.
+A chrome orb — or a transparent CD case — that sits in the corner of your screen, listens to whatever your machine is playing, and shows the words in time with it.
 
 Not a full-screen visualizer — a small desktop object. Frameless, transparent, always on top, draggable from anywhere on its body. Controls only appear when the pointer is near it.
 
@@ -115,35 +115,99 @@ The theme survives as a faint veil over the chrome — enough that Drift still d
 
 ---
 
-## The Lyrics skin
+## Now playing, from any player
 
-The orb area is given over to the words of whatever Spotify is playing, scrolling in time with it.
+Noise knows what is playing in **any** Windows player, not only Spotify — YouTube and YouTube Music in the browser, Deezer, Tidal, VLC, Apple Music — and shows that track's synced lyrics under the skin, in the same corner, without opening another window.
 
-**Identifying the track is the easy half — but not through the API.** Spotify has an official, free endpoint for it, `/v1/me/player/currently-playing`, and it returns `progress_ms` alongside the track, which is exactly the clock the timing needs. It has one flaw that matters: it can only see what Spotify Connect publishes, and the desktop client has a long history of publishing nothing. The reply comes back `204 No Content` while the app in the taskbar plays perfectly. That is theirs to fix, not something to work around from here.
+**The operating system already knows.** It is what draws the media overlay that pops up with the volume and media keys: SMTC, `GlobalSystemMediaTransportControlsSessionManager`, available since Windows 10 1809. Every app that integrates with it publishes a session — title, artist, album, artwork, status, position — and Chrome, Edge, Spotify and VLC all do.
 
-So the first place to ask is the operating system, which already knows — it is what draws the system's own media control, the panel with the artwork and the progress bar. That reading is local: no authorisation, no quota, no network, no lag. It beats the API on every axis that matters here, and the API stays as fallback for what it is still good at — Spotify playing on a phone or another machine.
+**Electron cannot speak WinRT, so a sidecar does.** `sidecar/` is a small C# program (.NET 8, self-contained single file, trimmed: about 11 MB) that subscribes to the session manager and every session's media, playback and timeline events, and prints one JSON line per event to stdout — always a full snapshot of the session, never a diff, so a lost line never leaves anything half-updated. Artwork goes as base64 only when its hash changes. It beats every 5 s, exits with code 3 on Windows older than 1809, and exits by itself when its stdin closes, so it can never outlive the app. The main process supervises it (`electron/smtc.js`): 10 s without a line and it is presumed stuck and killed; any death is followed by a restart after 1, 2, 4, 8, 16, then 30 s. It replaced the previous PowerShell loop, which could only see Spotify and paid process start-up for every line.
 
-- **Windows** — SMTC (`Windows.Media.Control`), read by one PowerShell process kept alive printing a line of JSON at a time. Opening a PowerShell per poll would cost half a second of process startup every three seconds. The position it reports is current *as of* `LastUpdatedTime`, not as of now — SMTC is only updated when something changes — so the elapsed time since that stamp is added back on. A stamp that isn't plausibly recent is ignored rather than trusted: apps that leave the timeline unset report `DateTimeOffset.MinValue`, and extrapolating from 1601 would peg every song at its final line.
-- **macOS** — the Spotify AppleScript dictionary, which answers `player position` to a fraction of a second. `is running` is checked first, and from outside the `tell` block: naming the app inside one is enough to make macOS launch it, and an audio visualiser that opens Spotify by itself when you switch skins would be an unpleasant surprise.
-- **Linux** — deliberately left on the API. Spotify publishes MPRIS there, but with `Position` pinned at zero for years. That gives the track and not the instant, and synced lyrics without the instant are not synced lyrics.
+**Which session wins** (`electron/sessions.js`) — the one that is *Playing*; on a tie, the one that changed state most recently; with nothing playing, the last one paused is kept for 30 s and then hidden. `changing` — the instant between two tracks — inherits the previous status, otherwise another tab that is also playing would steal the slot for a frame. Each browser tab is its own session. One app can be pinned (only the browser, say) and any can be ignored (Discord, Teams).
 
-The local reading carries no Spotify track id, so the cache key is synthesised from artist and title — it only has to be stable per track. It may also carry no duration, since SMTC publishes one only if the app filled in the timeline. That matters downstream: duration is the strongest matching signal, so when it is missing the duration filter is dropped and the similarity threshold rises to cover for it, rather than silently rejecting every candidate.
+**The Spotify Web API stays, and wins when it is connected.** It has richer data and the artwork as a URL. Two exceptions: a local player that is not Spotify and is playing beats it — the API cannot see YouTube — and when the API answers `204` while the desktop client plays (Spotify Connect's long-standing habit), the SMTC session covers for it. Spotify on both sides is deduplicated in favour of the API. macOS keeps its Spotify-only AppleScript reading; Linux has the API only.
 
-Authorisation applies only to the API fallback — on Windows and macOS the skin works with nothing connected at all. Where it is needed it is Authorization Code + PKCE, which exists precisely for apps that run on the user's own machine: no client secret, because a secret shipped inside an installed app is not a secret. The consent page opens in the system browser rather than an Electron window — that is where the person is already signed in, and where they can see the address bar and check they are typing a password into Spotify's domain and not into a screen this app drew.
+### Cleaning up YouTube titles
 
-The Client ID comes from the user, not from the code: each person registers their own app in Spotify's dashboard. A shared ID would put everyone on one quota and let any one of them get it revoked for all.
+Plain YouTube publishes the *video* title as the title and the *channel* as the artist: "Daft Punk - Get Lucky (Official Video)" by "DaftPunkVEVO". `normalize()` (`electron/normalize.js`) is a pure function that turns that into artist and title, plus how much to trust the guess:
 
-**Lyrics come from LRCLIB.** Chosen for being genuinely open — no key, no signup, and it returns LRC with timestamps, which is what synchronisation needs. Musixmatch, the one Spotify itself uses, gives only an excerpt on its free tier and forbids synced display.
+1. A trustworthy source — Spotify, YouTube Music (a browser session with an album filled in), native apps — is used as is.
+2. `VEVO`, ` - Topic`, `Official` and `Records` come off the channel name.
+3. `()` and `[]` blocks with video keywords — official, video, audio, lyric(s), visualizer, remaster(ed), HD, 4K, clipe, ao vivo, legendado — come off the title.
+4. `feat.`, `ft.` and `part.` move to a `featuring` field and stay out of the search.
+5. ` - `, ` – ` or ` | ` in the title splits it: artist on the left, song on the right, and that beats the channel name.
+6. Duration 0 or over 20 minutes is a live stream or radio, and gets no lookup. Under 40 s is an ad, and hides the lyrics until the next track.
 
-**The genuinely hard parts are the other two.** Matching a Spotify track to an LRCLIB entry: the same recording is catalogued with different suffixes — remaster, anniversary edition, "feat." in the title instead of the artist field — so titles are stripped of all that before comparing. Duration is the strongest signal by far, and by a wide margin: spelling varies between catalogues, but the same recording runs the same length in both. Anything off by more than five seconds is a different recording — live, extended, radio edit — and its timings are useless no matter how well the title matches.
+Confidence under 0.5 — a vlog, a podcast — shows the title and skips the lookup. The test table in `test/normalize.test.js` is where new real-world cases go.
 
-And drift. The renderer is handed the lines once plus an anchor — position and the instant it was read — and runs its own clock from there; asking Spotify for the position at frame rate would blow the quota and still be worse, because the reply arrives after a variable network delay. Each subsequent poll only re-anchors, which is what corrects local drift and, more importantly, what notices a pause or a seek. Without re-anchoring the words keep rolling over stopped music.
+### Lyrics: LRCLIB, matching and cache
 
-Coverage is community-sourced, so some tracks have plain lyrics with no timings and some have none. Both say so rather than guessing.
+**Lyrics come from LRCLIB.** Chosen for being genuinely open — no key, no signup, and it returns LRC with timestamps (`syncedLyrics`), plain text (`plainLyrics`) and an `instrumental` flag. Musixmatch, the one Spotify itself uses, gives only an excerpt on its free tier and forbids synced display.
 
-**LRCLIB wobbles, and a wobble is not an answer.** A `503` there is a few seconds of overload, not a missing song, so every response is classified before anything is decided: `404` means no lyrics (cached for a day), `400` is a malformed request (logged, not repeated), and `429`, `5xx`, timeouts and network errors are retried — 1, 2, 4, 8 s with ±20% jitter, honouring `Retry-After`. Out of attempts, the window says *Lyrics unavailable right now* with a *Try again*, and one silent round follows a minute later. The whole sequence hangs off one `AbortController` per track, so changing songs kills pending retries and a late answer can never paint the previous song's words over the new one. Status codes go to the log, never to the window. The full map of detection, the Web fallback and these states is in [`docs/now-playing.md`](docs/now-playing.md).
+The chain: the local cache answers first; then `GET /api/get` with title, artist, album and duration (skipped when there is no duration — the exact lookup matches on it); then `GET /api/search` on title and artist, with each candidate scored. Synced wins over everything, then instrumental, then plain. Nothing anywhere becomes *no lyrics* and is not looked up again for 24 h.
 
-**Both halves talk to the network through `net.fetch`, not the global `fetch`.** Node's `fetch` — undici — carries its own network stack: it does not read the system proxy and it trusts only the certificate list compiled into Node. Behind a corporate proxy, or with antivirus that opens TLS to inspect it, every request dies before it leaves, always with the same words: `fetch failed`, undici's generic `TypeError` for a connection that never happened, with the actual reason buried in `cause`. `net.fetch` goes out through Chromium — same proxy the embedded browser uses, same trust roots as the operating system, which is where the intercepting certificate was installed in the first place. The two stacks fail for opposite reasons, so the other one stands as fallback and a failure that takes both reports both. And what reaches the log — and, with `RUIDO_DEBUG=1`, a tooltip in the window — is the flattened `cause` chain — `ENOTFOUND`, `ECONNREFUSED`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE` — plus the body of any HTTP error, because Spotify puts the reason there and a bare `400` does not distinguish a stale grant from a wrong Client ID.
+**Duration is the strongest signal.** Spelling varies between catalogues, but the same recording runs the same length in both. Within 2 s is a strong match, within 5 s acceptable, beyond that a different recording — live, extended, radio edit — whose timings are useless however well the title matches. Title and artist then each need Jaro-Winkler ≥ 0.85 after lower-casing and stripping accents and punctuation; an artist list ("Daft Punk, Pharrell Williams") matches any of its names. On a tie, synced lyrics win.
+
+**Cache** (`electron/lyricsStore.js`): a JSON file in `userData`, keyed `artist|title|rounded duration`. Hits never expire; misses last 24 h; *unavailable* is never cached, because it is an answer about the server, not the song. Each track's manual offset lives in the same file. One request per track change, after an 800 ms debounce, so skipping through ten tracks is not ten lookups.
+
+**LRCLIB wobbles, and a wobble is not an answer.** A `503` there is a few seconds of overload, not a missing song, so every response is classified before anything is decided: `404` means no lyrics, `400` is a malformed request (logged, not repeated), and `429`, `5xx`, timeouts and network errors are retried — 1, 2, 4, 8 s with ±20% jitter, honouring `Retry-After`. Out of attempts, the window says *Lyrics unavailable right now* with a *Try again*, and one silent round follows a minute later. The whole sequence hangs off one `AbortController` per track, so changing songs kills pending retries and a late answer can never paint the previous song's words over the new one. Status codes go to the log, never to the window.
+
+### Keeping time
+
+SMTC does not stream the position. Timeline events arrive around once a second, and in between the renderer extrapolates at 60 fps from the last anchor: `positionMs + (now − lastUpdatedAt) × playbackRate`, only while playing, capped at the duration. A new snapshot that disagrees with the extrapolation by more than 1.5 s is a seek: re-anchor without animation. Under 250 ms it is jitter, and the old anchor stays — re-anchoring on 80 ms of noise would make the active line step back and forth across a boundary. The active line is a binary search over the LRC timestamps, with the track's offset applied; `[` and `]` move it by 250 ms and it is saved per track.
+
+A timeline that cannot be trusted — duration 0, a zero timestamp, or an app that keeps republishing the same position with a fresh timestamp while playing — shows the lyrics as plain text scrolling slowly instead. Highlighting the wrong line is worse than highlighting none.
+
+Under the skin: small artwork, artist · title and the source icon (click it to pin that app), then three lines — previous dimmed, current lit, next dimmed. *Looking for lyrics…*, *No lyrics* and *Instrumental* are quiet and fade in 3 s. The window grows by the height of that strip rather than squeezing the skin. On a line change the skin pulses: the orb's Voronoi cells, the CD Case's stickers.
+
+**Both halves talk to the network through `net.fetch`, not the global `fetch`.** Node's `fetch` — undici — carries its own network stack: it does not read the system proxy and it trusts only the certificate list compiled into Node. Behind a corporate proxy, or with antivirus that opens TLS to inspect it, every request dies before it leaves, always with the same words: `fetch failed`, undici's generic `TypeError` for a connection that never happened, with the actual reason buried in `cause`. `net.fetch` goes out through Chromium — same proxy the embedded browser uses, same trust roots as the operating system, which is where the intercepting certificate was installed in the first place. The two stacks fail for opposite reasons, so the other one stands as fallback and a failure that takes both reports both. And what reaches the log — and, with `NOISE_DEBUG=1`, a tooltip in the window — is the flattened `cause` chain — `ENOTFOUND`, `ECONNREFUSED`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE` — plus the body of any HTTP error.
+
+The full map — sources, IPC contracts, states and edge cases — is in [`docs/now-playing.md`](docs/now-playing.md).
+
+---
+
+## Skins
+
+Every skin is a component that receives the same frame: `{ np, positionMs, bands, bass, treble, lyricLineChanged, … }`. It sits in a ref that one loop in `App` updates outside React — read the analyser once, extrapolate the position, find the active line — and each skin reads it inside its own render loop, so nothing re-renders at 60 fps. Switching skins touches neither capture nor lyrics nor IPC: the old one cross-fades out over 300 ms, the window animates to the new one's size, and the outgoing skin disposes its own geometry and textures.
+
+- **Orb** — the sphere above, in its three styles: Wireframe, Hexcore, Sigil. It keeps its own three.js renderer rather than becoming a React Three Fiber component: the contract is to read the frame ref and never re-render per frame, and it already does exactly that. With no WebGL at all it falls back to a 2D ring drawn from the same bands.
+- **CD Case** — below.
+- **Lyrics** — only words: more lines, wrapping, in place of the skin.
+
+---
+
+## The CD Case skin
+
+A transparent CD jewel case floats in the corner, with real reflections and refraction and a holographic disc inside. A tap opens it, a drag turns it, and it moves with the music. There is no 3D model anywhere: every piece is generated in code, and every measurement lives in `CASE_DIMENSIONS` — a real jewel case is 142 × 125 × 10 mm and a disc is 120 mm with a 15 mm hole, which is where the numbers come from.
+
+- **Tray** — a `RoundedBox` back plate plus walls extruded from a framed `Shape`, merged into one mesh. **Lid** — a thin rounded plate, a raised rim and the snap tabs, built in the hinge's space so opening is a single rotation. **Hinge** — two short cylinders on the left. **Hub** — concentric rings lathed from a 2D profile, with teeth around the hole. **Disc** — a lathed data area with a rounded edge, and a clear ring around the hole. **Inlay** — the current artwork behind the disc. **Shadow** — `ContactShadows`.
+
+**Plastic.** `MeshPhysicalMaterial` with `transmission`, `ior` 1.49, clearcoat, and a scratch map drawn on a canvas with a fixed seed, at low intensity. The environment is not an HDRI: three light strips and a ring rendered once into a cubemap make the linear highlights along the edges that read as "CD case". Three things matter in a transparent window, and none of them is in the spec's snippet:
+
+- Three's built-in transmission is used, not drei's `MeshTransmissionMaterial`. The latter forces alpha to 1, which paints the desktop behind the plastic black.
+- Three itself replaces a transparent clear colour with 50% white before the transmission pass. That avoids black refraction on a web page; over a desktop it turns the case milky. The skin keeps it clear.
+- `thickness` is in scene units, and here 1 unit is 100 mm. The spec's 0.6 would be 60 mm of acrylic, and the screen-space refraction would draw a ghost disc beside the real one. 0.02–0.03 is the real wall.
+
+At face-on, acrylic reflects about 4%, which in a transparent window reads as nothing. So the plastic gets a Fresnel rim on the edges and a small alpha floor. These are corrections for legibility, not physics.
+
+**The disc.** Mirror-metal base, native iridescence (`iridescenceIOR` 1.3, thickness 100–800 nm), and on top of that the diffraction of the tracks: `hue = fract(dot(viewDir, trackTangent) · k + radius · k2)` through a soft spectral palette. The tracks are circles, so the rainbow stays still relative to the light while the disc turns under it, which is how a real disc behaves. Bass stretches the top of the iridescence thickness range, so the rainbow breathes. Treble lights a grain of glints tied to the tracks. The disc spins once every ~1.8 s while music plays, eases to a stop over 1.2 s on pause, and jolts on a track change.
+
+**Stickers** are Noise's own, drawn on canvas at start-up into one 2048² atlas: an inflated NOISE wordmark, a waveform, a bolt, four-point stars, headphones, a cassette, a pixel heart, a ringed planet. Each has a white paper outline, a drop shadow, an optional holographic foil mask, and a 0.2 mm bulge so it catches light differently from the disc. The one sticker that changes is the label with the current title, tinted with the dominant colour of the artwork (an 8 × 8 canvas, weighted by saturation). The layout is a `{id, angle, radius, scale, rotation}` list from a seed. Double-click the disc to reshuffle it.
+
+| Gesture | Result |
+| --- | --- |
+| Click the case | Opens or closes the lid: ~105° on a damped spring that overshoots and settles |
+| Drag | Turns the case with inertia; X limited to ±35°, Y free; after 4 s idle it eases back to its pose |
+| Drag the disc (lid open) | Scratch: the drag speed becomes the disc speed |
+| Double-click the disc | Reshuffles the stickers |
+| Hover | Tilts 3° toward the cursor |
+| Wheel | Zooms between 0.9× and 1.15× |
+
+On hover, a pill under the case shows four discs — **Holo** (stickers, the default), **Prata** (classic silver CD-R, no stickers), **Rosa** (copper, warm iridescence), **Opala** (pearl white, soft iridescence) — plus open/close, inlay on/off, and pause. In v1, pause freezes only the animation. Changing discs lifts the current one out and drops the new one in.
+
+**Clicks go through the empty space.** On every pointer move the renderer raycasts against the case. Over it, or over a control, the window captures the mouse. Anywhere else it calls `setIgnoreMouseEvents(true, { forward: true })`, so clicking around the case reaches whatever is behind it. Native drag regions and click-through do not mix, because the renderer gets no pointer events over a drag region. So in this skin the window is moved by hand, from the strip and the readout.
+
+**Idle GPU is idle.** `frameloop="demand"`: frames are requested only while something moves — the disc turning, the lid spring, inertia, the hover tilt, a line-change pulse. Paused and untouched, nothing is drawn. Quality is *Automatic* by default: drei's `PerformanceMonitor` steps between High, Medium and Low (device pixel ratio up to 1.5, environment resolution, contact-shadow resolution). Low drops the transmission pass for 25% opacity plus reflections. Without WebGL2 the skin starts at Low, and without WebGL at all it falls back to the 2D orb.
 
 ---
 
@@ -255,8 +319,10 @@ Mesh density is not a constant — `detailFor()` in `Orb.jsx` derives it from ho
 
 The tray menu also has:
 
-- **Size** — *Mini* 160×190, *Small* 200×238, *Medium* 260×309, *Large* 320×380. Same proportions, so the orb keeps the same share of the window, and the mesh re-tessellates to hold its on-screen density. Resizing anchors the bottom-right corner, so the widget stays in its corner instead of walking out of it.
-- **Skin** — *Lyrics*, which replaces the orb and the strip with the words of whatever Spotify is playing; *Wireframe*, the mesh sphere; *Hexcore*, a continuous shell with holes opened through it, a lit core behind them, iridescent rims and an aura; or *Sigil*, the same structure in chrome with the ribs pulled thin and the tips drawn out into needles. Pair it with the *Arcane* theme for the canonical purple-and-gold. In silence the holes close to pinholes and the shell reads as solid; a track opens them, each one sized by its own band.
+- **Size** — *Mini*, *Small*, *Medium* and *Large*: half, 62.5%, 81.25% and all of the skin's full size (the orb is 320×380 at Large, the CD Case 420×480). Same proportions, so the skin keeps the same share of the window, and the mesh re-tessellates to hold its on-screen density. Resizing anchors the bottom-right corner, so the widget stays in its corner instead of walking out of it.
+- **Skin** — *Orb*, *CD Case* or *Lyrics* (only the words). **Orb style** picks between *Wireframe*, the mesh sphere; *Hexcore*, a continuous shell with holes opened through it, a lit core behind them, iridescent rims and an aura; and *Sigil*, the same structure in chrome with the ribs pulled thin and the tips drawn out into needles. Pair it with the *Arcane* theme for the canonical purple-and-gold. In silence the holes close to pinholes and the shell reads as solid; a track opens them, each one sized by its own band.
+- **Graphics quality** — *Automatic*, *High*, *Medium* or *Low*; it matters for the CD Case.
+- **Now playing** — the sidecar's state; *Show lyrics*; *Visible lines* (1, 3 or 5); the lyrics offset for the current track; *Preferred source* (automatic, system media only, Spotify Web only); *Pin source app*; *Ignore apps*; and the Spotify Web connection.
 - **Theme** — *Aurora* (violet → cyan, the default), *Ember* (red → amber), *Moss* (green → lime), *Ice* (blue → near-white), and *Drift*, which rotates the hue continuously: a full turn takes about six minutes, slow enough that you notice it has moved rather than watching it move.
 - **Spectrum** — show or hide the strip under the orb.
 - **Mesh** — turn the orb off and keep only the strip. The window shrinks to fit it — around 60 px tall at Mini, 99 at Large — because an unshrunk window would leave a large transparent area that is invisible but still a drag region, so you would be grabbing the window out of thin air. The renderer measures that height rather than the main process guessing it: the chrome shrinks by media query, so the content height depends on the width in a way only the CSS knows.
@@ -264,9 +330,9 @@ The tray menu also has:
 
 Turning both Spectrum and Mesh off leaves the readout and the buttons.
 
-Size is not remembered between launches; it starts at Large every time.
+Skin, lyrics, sources and quality are remembered in `settings.json` in the app's data folder; size starts at Large every time.
 
-Drag the window by the orb, the readout, or the spectrum strip. The button row is deliberately not a drag region — an Electron drag region receives no mouse events at all, so anything inside one can never be hovered or clicked.
+Drag the window by the orb, the readout, or the spectrum strip (in the CD Case, by the track strip or the readout — the case itself turns when dragged). The button row is deliberately not a drag region — an Electron drag region receives no mouse events at all, so anything inside one can never be hovered or clicked.
 
 ---
 
@@ -281,11 +347,21 @@ Two processes start: Vite on 5173 and Electron pointing at it. Edits to `src/` h
 
 `npm start` is the other way in: no dev server, Electron loads the built `dist/`. Since `dist/` is gitignored, a fresh pull leaves a stale one behind and you get the previous build with none of your changes — so `start` rebuilds first.
 
-To package a Windows installer:
+The now-playing sidecar is a .NET 8 program, built once:
+
+```bash
+npm run sidecar:build      # needs the .NET 8 SDK; output in sidecar/dist/
+```
+
+It cross-compiles from any OS (`EnableWindowsTargeting`), but it only runs on Windows. Without it, the tray says so and everything else works — the skins, audio, and the Spotify Web API. `NOISE_SIDECAR=path/to/fake.js` runs any script that speaks the same protocol in its place, which is how the whole flow can be exercised on a machine without SMTC (`test/fixtures/fakeSidecar.js` is one). `NOISE_DEBUG=1` puts technical failure details in tooltips.
+
+To package a Windows installer (builds the sidecar too and ships it in `resources/sidecar/`):
 
 ```bash
 npm run package
 ```
+
+The app was renamed to Noise. On first launch under the new name, `spotify.json`, the settings and the lyrics cache are copied from the old data folder if they exist.
 
 ---
 
@@ -293,35 +369,58 @@ npm run package
 
 ```
 electron/
-  main.js       window, tray, system-audio handler, IPC, lyrics polling
-  preload.js    the only bridge into the renderer
-  desktop.js    what the Spotify desktop app is playing, read from the OS
-  spotify.js    the API fallback: PKCE authorisation and now-playing
-  lyrics.js     LRC parsing, track matching
-  lyricsClient.js  LRCLIB requests: classify, retry, cache, per-track cancel
-  rede.js       main-process fetch, out through Chromium
+  main.js         window, tray, system-audio handler, IPC, sizing per skin
+  preload.js      the only bridge into the renderer
+  smtc.js         supervises the SMTC sidecar: lines, heartbeat, restarts
+  sessions.js     session memory and the active-session rule
+  apps.js         AUMID → stable key, label, kind
+  normalize.js    YouTube titles → artist, title, confidence
+  nowPlaying.js   every source into one NowPlaying; lyrics on or off
+  lyrics.js       LRC parsing, Jaro-Winkler, candidate scoring
+  lyricsClient.js LRCLIB: classify, retry, debounce, per-track cancel
+  lyricsStore.js  the on-disk cache and per-track offsets
+  settings.js     settings.json and the old-name migration
+  desktop.js      macOS: what Spotify is playing, via AppleScript
+  spotify.js      Spotify Web API: PKCE authorisation and now-playing
+  rede.js         main-process fetch, out through Chromium
+sidecar/
+  Program.cs      the SMTC reader, one JSON line per event
+shared/
+  themes.json     palettes, read by the renderer and the tray
+  skins.json      skin names, sizes and lyrics placement
 src/
-  App.jsx       widget shell and controls
-  styles.js     tokens and CSS
-  audio/
-    bands.js         log-spaced band splitting, shared by orb and strip
-    useAnalyser.js   capture, FFT, level / bass / centroid
-  components/
-    voronoi.js     seeds, per-vertex cell assignment, band texture
-    Orb.jsx        icosahedron, per-cell displacement, all four skins
-    Spectrum.jsx   the same 64 bands as bars
-    Lyrics.jsx     the words, on a local clock re-anchored by each poll
+  App.jsx         shell, the per-frame loop, controls, sizing, hit-test
+  styles.js       tokens and CSS
+  audio/          capture, FFT, log-spaced bands
+  lyrics/
+    clock.mjs          extrapolation, re-anchoring, active line — pure
+    LyricLines.jsx     synced, plain-scroll and state views
+    NowPlayingStrip.jsx  artwork, artist · title, source, lines
+  skins/
+    index.js           the SkinDefinition registry
+    SkinHost.jsx       cross-fade between skins
+    orb/               the orb (Voronoi, all three styles) and its 2D fallback
+    lyrics/            the words-only skin
+    cd-case/
+      CdCaseSkin.jsx   scene, quality, hint, disc bar
+      dimensions.js    CASE_DIMENSIONS
+      geometry/        tray, lid, hinge, hub, disc
+      materials/       plastic (+ low-quality fallback), holographic disc
+      stickers/        designs, atlas, seeded layout, dynamic label
+      interaction/     lid spring, drag/inertia/zoom/scratch, hit-test
+      DiscBar.jsx      the disc bar
+      variants.js      Holo, Prata, Rosa, Opala
 docs/
-  now-playing.md   how detection, the Web fallback and lyric states fit together
-test/
-  lyricsClient.test.js   classify, backoff, retry and cancel — `npm test`
+  now-playing.md   sources, contracts, states and edge cases
+test/              `npm test` — normalize table, sessions, matching, cache,
+                   sidecar supervisor, orchestration, clock, LRCLIB retry
 ```
 
 Audio metrics live in refs, not React state — they change sixty times a second and only the render loop reads them. Only the Hz readout crosses into React, and it does so on a timer.
 
-The per-frame `sample()` call lives in the orb's render loop, so `App` runs its own loop while the orb is switched off. Without that, nothing reads the analyser, the bands stop being filled, and the strip — the one thing left on screen — freezes solid along with the Hz readout.
+The per-frame `sample()` call lives in `App`'s single loop, not in any skin's: every skin, the strip and the Hz readout read what it leaves in the frame ref, and turning the skin off cannot freeze the strip.
 
-Outside Electron there is no tray, so the fallback bridge takes commands from a `ruido:command` window event instead. The app stays drivable in a plain browser, which is also how the layouts get checked.
+Outside Electron there is no tray and no main process, so the fallback bridge takes commands, now playing, lyrics and settings from `noise:command`, `noise:np`, `noise:lyrics` and `noise:settings` window events instead. The app stays drivable in a plain browser, which is also how the layouts get checked.
 
 Themes live in `shared/themes.json`, not in a module, because the tray menu needs the list too and the main process is CommonJS — it cannot import `src/themes.js`. Both sides read the one file, so a new theme shows up in the menu instead of the menu holding a copy that goes stale.
 
@@ -331,4 +430,4 @@ Themes live in `shared/themes.json`, not in a module, because the tray menu need
 
 ## Stack
 
-Electron 31 · React 18 · Three.js · Vite · Web Audio API
+Electron 31 · React 18 · Three.js · React Three Fiber + drei (CD Case) · Vite · Web Audio API · .NET 8 (SMTC sidecar)
