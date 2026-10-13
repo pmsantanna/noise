@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { fibonacciSeeds, assignCells, voronoiCorners, spreadPick, spikeRig, createBandTexture } from './voronoi'
-import { paletteAt } from '../themes'
+import { paletteAt } from '../../themes'
 
 /* Ashima simplex noise 3D — só para a respiração de fundo */
 const SNOISE = `
@@ -59,8 +59,8 @@ uniform sampler2D uBands;
 uniform float     uCells;
 uniform float     uReact;   // quanto a faixa empurra a superfície para fora
 uniform float     uPeak;    // reforço que só acorda nos picos
-uniform float     uBreath;  // ruído de fundo, para o desenho não se repetir
-uniform float     uLive;    // 0 no silêncio, 1 tocando — porta do ruído
+uniform float     uBreath;  // noise de fundo, para o desenho não se repetir
+uniform float     uLive;    // 0 no silêncio, 1 tocando — porta do noise
 
 attribute vec4 aCells;
 attribute vec4 aCellsB;
@@ -88,7 +88,7 @@ void main() {
             + dot(aWeightsB, vec4(bandAt(aCellsB.x), bandAt(aCellsB.y),
                                   bandAt(aCellsB.z), bandAt(aCellsB.w)));
 
-  /* Ruído de fundo, mas só enquanto há som.
+  /* Noise de fundo, mas só enquanto há som.
    *
    * Ele existe para o desenho não se repetir: sem isso, duas passagens da
    * mesma faixa dão exatamente a mesma forma. Deixá-lo ligado o tempo todo
@@ -309,14 +309,14 @@ void main() {
    *
    * Furos todos do mesmo tamanho leem como padrão industrial. Na
    * referência há regiões de furo grande e regiões de furo miúdo, então
-   * são dois termos: um ruído de frequência baixa, que agrupa células
+   * são dois termos: um noise de frequência baixa, que agrupa células
    * vizinhas num mesmo regime, e um sorteio por célula, que quebra a
-   * regularidade dentro do grupo. Só ruído daria manchas suaves demais;
+   * regularidade dentro do grupo. Só noise daria manchas suaves demais;
    * só sorteio, sal e pimenta.
    *
    * Calculado aqui e não no fragment porque aCenter é constante no
    * triângulo: o valor atravessa a interpolação intacto e sai de graça,
-   * em vez de custar um ruído por pixel.
+   * em vez de custar um noise por pixel.
    */
   vec3  c = normalize(aCenter);
   float sorteio = fract(sin(dot(c, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
@@ -604,7 +604,7 @@ void main() {
  *
  * Pelos furos da Hexcore se vê um núcleo de luz; pelos da Sigil se via só
  * o verso da própria casca, parado. Nas referências o interior é cheio —
- * metal atrás do metal. Este é um blob que ondula por ruído no vértice e
+ * metal atrás do metal. Este é um blob que ondula por noise no vértice e
  * é sombreado com o mesmo ambiente da casca, um degrau mais fundo. É a
  * parte que nunca para de se mexer, mesmo com a treliça quieta.
  */
@@ -656,10 +656,10 @@ ${CHROME}
 
 void main() {
   /* A malha ondula no vértice, mas a normal que chega é a da esfera lisa —
-   * recalculá-la exigiria as derivadas analíticas do ruído. Um bump no
+   * recalculá-la exigiria as derivadas analíticas do noise. Um bump no
    * fragment resolve: o gradiente do mesmo campo, por diferença finita,
    * inclina a normal na direção da ondulação e o reflexo quebra como em
-   * água. Quatro ruídos por pixel, num objeto que ocupa pouca tela.
+   * água. Quatro noises por pixel, num objeto que ocupa pouca tela.
    */
   vec3  p = vDir * 3.2 + vec3(0.0, uTime * 0.42, uTime * 0.26);
   float e = 0.15;
@@ -787,7 +787,7 @@ function detailFor(cssWidth, pixelRatio) {
   return Math.max(10, Math.min(52, Math.round(0.0800 * px) - 1))
 }
 
-export default function Orb({ sample, bands, theme, skin, className }) {
+export default function Orb({ frameRef, bands, theme, skin, className }) {
   const mountRef = useRef(null)
 
   // tema e pele vão por ref, não por dependência do efeito: entrar na lista
@@ -1098,7 +1098,14 @@ export default function Orb({ sample, bands, theme, skin, className }) {
 
     const tick = () => {
       const t = clock.getElapsedTime()
-      const m = sample()
+      // quem lê o áudio é o laço do App, uma vez por quadro, para todas as
+      // skins; aqui só se consome o quadro
+      const f = frameRef.current
+      const m = f.metrics
+
+      // troca de linha da letra: um pulso que some em meio segundo
+      const desdeLinha = (performance.now() - (f.lineChangedAt || -1e9)) / 1000
+      const pulsoLetra = reduced ? 0 : Math.exp(-desdeLinha * 7)
 
       // envia as faixas para a GPU, e de quebra descobre a mais forte
       const v = bands.values
@@ -1109,13 +1116,14 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       }
       tex.needsUpdate = true
 
-      // A porta do ruído sai do pico das faixas, não do nível médio: as
+      // A porta do noise sai do pico das faixas, não do nível médio: as
       // faixas já vêm normalizadas em 0..1, então qualquer áudio real abre
       // a porta sem precisar de constante de calibração, e o silêncio a
       // fecha por completo. Sobe rápido para não perder o primeiro
       // compasso, desce devagar para a superfície não estalar entre notas.
       live += (loudest - live) * (loudest > live ? 0.30 : 0.05)
-      shellU.uLive.value = live
+      // a troca de linha acende as células um instante, como um compasso
+      shellU.uLive.value = Math.min(1, live + 0.25 * pulsoLetra)
 
       // relógio absoluto, o mesmo que o espectro usa: com o tempo desde a
       // montagem os dois divergiriam assim que um deles remontasse
@@ -1172,7 +1180,7 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       shellU.uSpikeMean.value = mediaBico
 
       // o núcleo pulsa no grave e respira devagar quando não há nada tocando
-      shellU.uPulse.value = m.bass * 0.9 + 0.06 * (1 + Math.sin(t * 0.9))
+      shellU.uPulse.value = m.bass * 0.9 + 0.06 * (1 + Math.sin(t * 0.9)) + 0.35 * pulsoLetra
       core.scale.setScalar(1 + m.bass * 0.10 - 0.26 * mediaBico)
 
       // o líquido acompanha: incha no grave e cede quando a casca encolhe
@@ -1203,7 +1211,7 @@ export default function Orb({ sample, bands, theme, skin, className }) {
       renderer.dispose()
       if (mount.contains(renderer.domElement)) mount.removeChild(renderer.domElement)
     }
-  }, [sample, bands])
+  }, [frameRef, bands])
 
   return <div ref={mountRef} className={className} aria-hidden="true" />
 }

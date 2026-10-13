@@ -630,6 +630,26 @@ ipcMain.on('window:hit-test', (_e, over) => {
   aplicarCliques()
 })
 
+/* Arrasto à mão: enquanto o botão está apertado, a janela segue o cursor.
+ * Teto de 30 s, para um 'stop' perdido não deixar a janela grudada. */
+let arrasto = null
+ipcMain.on('window:drag', (_e, fase) => {
+  if (arrasto) { clearInterval(arrasto.id); clearTimeout(arrasto.teto); arrasto = null }
+  if (fase !== 'start' || !win || win.isDestroyed()) return
+  const c = screen.getCursorScreenPoint()
+  const [x, y] = win.getPosition()
+  const dx = c.x - x
+  const dy = c.y - y
+  arrasto = {
+    id: setInterval(() => {
+      if (!win || win.isDestroyed()) return
+      const p = screen.getCursorScreenPoint()
+      win.setPosition(p.x - dx, p.y - dy)
+    }, 16),
+    teto: setTimeout(() => { if (arrasto) { clearInterval(arrasto.id); arrasto = null } }, 30000),
+  }
+})
+
 ipcMain.handle('window:set-always-on-top', (_e, enabled) => {
   if (!win) return false
   win.setAlwaysOnTop(Boolean(enabled), 'screen-saver')

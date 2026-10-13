@@ -37,8 +37,20 @@ body {
 }
 .shell.dropping { box-shadow: inset 0 0 0 1px rgba(220, 230, 234, 0.4); }
 
-.orb { flex: 1; min-height: 0; -webkit-app-region: drag; }
-.orb canvas { display: block; }
+/* a skin ocupa o que sobra; dentro dela, as camadas do cross-fade */
+.skin-area { position: relative; flex: 1; min-height: 0; }
+.skin-area.drag { -webkit-app-region: drag; }
+.skin-host, .skin-camada { position: absolute; inset: 0; }
+.skin-camada { transition: opacity 0.3s ease; }
+.skin-entrando, .skin-saindo { opacity: 0; }
+.skin-saindo { pointer-events: none; }
+.skin-dentro { opacity: 1; }
+.skin-canvas { width: 100%; height: 100%; display: block; }
+.skin-canvas canvas { display: block; }
+
+/* arrasto feito à mão (CD Case): mesma cara, outro mecanismo */
+.mover { -webkit-app-region: no-drag; cursor: grab; }
+.mover:active { cursor: grabbing; }
 
 /* leitura */
 .readout {
@@ -120,55 +132,198 @@ body {
 }
 .notice em { font-style: normal; color: var(--mercury); }
 
-/* letra: rola no lugar do orbe e da tira */
-.lyr {
+/* now playing: a faixa embaixo da skin */
+.np {
   -webkit-app-region: drag;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
+  padding: 0 14px 8px;
+  --lyr-lh: 16px;
+}
+.np-faixa {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 6px;
-  padding: 10px 16px;
-  scrollbar-width: none;
-}
-.lyr::-webkit-scrollbar { display: none; }
-
-.lyr-linha {
-  font-size: 11px;
-  line-height: 1.45;
-  letter-spacing: 0.02em;
-  text-transform: none;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 22px;
+  font-size: 9px;
+  letter-spacing: 0.06em;
   color: var(--ash);
-  opacity: 0.45;
-  transition: opacity 0.25s ease, color 0.25s ease;
 }
-.lyr-ativa {
+.np-capa {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px var(--hairline);
+}
+.np-capa-vazia { background: rgba(220, 230, 234, 0.06); }
+.np-txt {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.np-txt b { color: var(--mercury); font-weight: 400; }
+.np-toast {
+  flex: 0 0 auto;
+  font-size: 8px;
   color: var(--mercury);
-  opacity: 1;
-  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  animation: np-aparece 0.15s ease;
 }
+.np-fonte {
+  -webkit-app-region: no-drag;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ash);
+  cursor: pointer;
+}
+.np-fonte:hover { color: var(--mercury); border-color: var(--hairline); }
+.np-fixado { color: var(--mercury); border-color: rgba(220, 230, 234, 0.3); }
+
+/* letra: janela fixa de N linhas, a ativa sempre na mesma altura */
+.lyr-area {
+  position: relative;
+  height: calc(var(--lyr-n, 3) * var(--lyr-lh, 16px));
+  overflow: hidden;
+  font-size: 10.5px;
+  line-height: var(--lyr-lh, 16px);
+  text-align: center;
+}
+.lyr-janela { display: flex; flex-direction: column; }
+.lyr-anima { animation: lyr-troca 0.15s ease-out; }
+@keyframes lyr-troca {
+  from { transform: translateY(5px); opacity: 0.55; }
+  to   { transform: none; opacity: 1; }
+}
+.lyr-linha {
+  height: var(--lyr-lh, 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ash);
+  opacity: 0.5;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+.lyr-ativa { color: var(--mercury); opacity: 1; font-weight: 400; }
 .lyr-vazia { opacity: 0; }
 
-.lyr-aviso {
-  -webkit-app-region: drag;
-  flex: 1;
-  min-height: 0;
+.lyr-plano-txt {
+  white-space: pre-line;
+  color: var(--ash);
+  will-change: transform;
+}
+
+.lyr-recado {
   display: flex;
-  flex-direction: column;
+  height: 100%;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 0 22px;
-  text-align: center;
-  font-size: 9.5px;
-  letter-spacing: 0.18em;
+  gap: 8px;
+  font-size: 8.5px;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--ash);
 }
-.lyr-aviso .btn { -webkit-app-region: no-drag; flex: 0 0 auto; padding: 6px 14px; }
-.lyr-faixa { color: var(--mercury); }
+/* discretos: somem sozinhos em 3 s */
+.lyr-some { animation: lyr-some 3s ease forwards; }
+@keyframes lyr-some {
+  0%, 75% { opacity: 1; }
+  100%    { opacity: 0; }
+}
+.lyr-retry {
+  -webkit-app-region: no-drag;
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  color: var(--mercury);
+  font: inherit;
+  padding: 3px 7px;
+  cursor: pointer;
+}
+@keyframes np-aparece { from { opacity: 0; } to { opacity: 1; } }
+
+/* a skin que é só letra: mais linhas, quebrando em vez de cortar */
+.lyr-skin {
+  -webkit-app-region: drag;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 10px 16px;
+  --lyr-lh: 19px;
+}
+.lyr-skin .lyr-area { height: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; font-size: 11px; }
+.lyr-skin .lyr-linha { height: auto; white-space: normal; padding: 2px 0; }
+.lyr-skin .lyr-plano { display: block; }
+.lyr-skin-vazia { align-items: center; }
+
+/* CD Case: dica e barra de discos, por cima do canvas */
+.cd-skin { position: relative; }
+.cd-dica {
+  position: absolute;
+  left: 0; right: 0; bottom: 46px;
+  text-align: center;
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ash);
+  pointer-events: none;
+  animation: np-aparece 0.6s ease;
+}
+.discbar {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translate(-50%, 6px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(11, 12, 14, 0.72);
+  box-shadow: 0 0 0 1px var(--hairline), 0 6px 18px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.skin-area:hover .discbar,
+.discbar:focus-within { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.discbar-disco {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 0;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 6px rgba(11, 12, 14, 0) , 0 0 0 1px rgba(255, 255, 255, 0.18);
+  -webkit-mask: radial-gradient(circle, transparent 2.5px, #000 3px);
+          mask: radial-gradient(circle, transparent 2.5px, #000 3px);
+  transition: transform 0.15s ease;
+}
+.discbar-disco:hover { transform: scale(1.12); }
+.discbar-disco.ativo { box-shadow: 0 0 0 1.5px var(--mercury); }
+.discbar-sep { width: 1px; height: 14px; background: var(--hairline); }
+.discbar-btn {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--ash);
+  cursor: pointer;
+}
+.discbar-btn:hover, .discbar-btn[aria-pressed='true'] { color: var(--mercury); }
+
 /* nos tamanhos menores a moldura encolhe junto — com o espaçamento de
    letra do tamanho grande, quatro botões não cabem em 200 px */
 @media (max-width: 289px) {
@@ -177,9 +332,9 @@ body {
   .controls { gap: 3px; padding: 8px 9px 10px; }
   .btn      { font-size: 7.5px; letter-spacing: 0.1em; padding: 5px 0; }
   .notice   { font-size: 8.5px; padding: 0 24px; line-height: 1.8; }
-  .lyr      { padding: 8px 12px; gap: 4px; }
-  .lyr-linha { font-size: 9.5px; }
-  .lyr-aviso { font-size: 8.5px; padding: 0 14px; }
+  .np        { padding: 0 11px 7px; --lyr-lh: 14px; }
+  .lyr-area  { font-size: 9.5px; }
+  .np-faixa  { font-size: 8px; }
 }
 
 @media (max-width: 229px) {
@@ -199,13 +354,17 @@ body {
   .controls     { gap: 2px; padding: 5px 5px 6px; }
   .btn          { font-size: 6px; letter-spacing: 0; padding: 4px 0; }
   .notice       { font-size: 7px; padding: 0 10px; line-height: 1.65; }
-  .lyr          { padding: 6px 9px; gap: 3px; }
-  .lyr-linha    { font-size: 8px; line-height: 1.35; }
-  .lyr-aviso    { font-size: 7px; padding: 0 9px; gap: 7px; }
+  .np           { padding: 0 7px 5px; --lyr-lh: 12px; }
+  .lyr-area     { font-size: 8px; }
+  .np-faixa     { font-size: 7px; gap: 5px; height: 18px; }
+  .np-capa      { width: 14px; height: 14px; }
+  .lyr-recado   { font-size: 7px; letter-spacing: 0.08em; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .controls { transition: none; }
+  .skin-camada { transition: none; }
+  .lyr-anima { animation: none; }
 }
 `
 

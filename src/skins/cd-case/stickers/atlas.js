@@ -1,0 +1,92 @@
+import * as THREE from 'three'
+import { DESENHOS } from './designs'
+
+const TAMANHO = 2048
+const CELULA = 512
+const POR_LINHA = TAMANHO / CELULA
+
+function tela(t) {
+  const c = document.createElement('canvas')
+  c.width = c.height = t
+  return c
+}
+
+/**
+ * Contorno de papel: a silhueta da arte, dilatada e pintada de branco.
+ *
+ * Canvas não tem dilatação, então a silhueta é carimbada em volta de um
+ * círculo, 24 vezes, e o resultado vira branco com `source-in`.
+ */
+function silhuetaBranca(arte, raio) {
+  const c = tela(arte.width)
+  const ctx = c.getContext('2d')
+  for (let k = 0; k < 24; k++) {
+    const a = (k / 24) * Math.PI * 2
+    ctx.drawImage(arte, Math.cos(a) * raio, Math.sin(a) * raio)
+  }
+  ctx.globalCompositeOperation = 'source-in'
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, c.width, c.height)
+  return c
+}
+
+/**
+ * Um atlas só, 2048², com todos os adesivos — e um segundo, do mesmo
+ * jeito, com a máscara do foil holográfico.
+ *
+ * Gerados uma vez na montagem; os adesivos são planos com UV apontando
+ * para a própria célula. Um material e uma textura para todos: um draw
+ * call de shader, não nove.
+ */
+export function criarAtlas() {
+  const cor = tela(TAMANHO)
+  const foil = tela(TAMANHO)
+  const cc = cor.getContext('2d')
+  const cf = foil.getContext('2d')
+  const celulas = {}
+
+  Object.entries(DESENHOS).forEach(([id, d], i) => {
+    const cx = (i % POR_LINHA) * CELULA
+    const cy = Math.floor(i / POR_LINHA) * CELULA
+
+    // a arte numa tela própria, menor que a célula: sobra margem para o papel
+    const arte = tela(CELULA)
+    const ca = arte.getContext('2d')
+    ca.translate(CELULA * 0.09, CELULA * 0.09)
+    ca.scale(0.82, 0.82)
+    d.desenhar(ca, CELULA)
+
+    const papel = silhuetaBranca(arte, CELULA * 0.028)
+
+    cc.save()
+    cc.shadowColor = 'rgba(0, 0, 0, 0.35)'
+    cc.shadowBlur = 10
+    cc.shadowOffsetY = 5
+    cc.drawImage(papel, cx, cy)
+    cc.restore()
+    cc.drawImage(arte, cx, cy)
+
+    if (d.foil) {
+      cf.save()
+      cf.drawImage(arte, cx, cy)
+      cf.globalCompositeOperation = 'source-in'
+      cf.fillStyle = '#ffffff'
+      cf.fillRect(cx, cy, CELULA, CELULA)
+      cf.restore()
+    }
+
+    celulas[id] = {
+      u0: cx / TAMANHO,
+      v0: 1 - (cy + CELULA) / TAMANHO,
+      u1: (cx + CELULA) / TAMANHO,
+      v1: 1 - cy / TAMANHO,
+    }
+  })
+
+  const mapa = new THREE.CanvasTexture(cor)
+  mapa.colorSpace = THREE.SRGBColorSpace
+  mapa.anisotropy = 4
+  const mascara = new THREE.CanvasTexture(foil)
+
+  return { mapa, mascara, celulas }
+}

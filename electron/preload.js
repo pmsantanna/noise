@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('noise', {
   setExtraHeight: (px) => ipcRenderer.send('ui:extra-height', px),
   /** CD Case: o cursor está sobre algo opaco? Fora dele, os cliques atravessam. */
   hitTest: (over) => ipcRenderer.send('window:hit-test', over),
+  /** Arrasto da janela feito à mão ('start' | 'stop'), para conviver com o hit-test. */
+  dragWindow: (fase) => ipcRenderer.send('window:drag', fase),
 
   /** Configurações (skin, letras, qualidade…), donas no processo principal. */
   getSettings: () => ipcRenderer.invoke('settings:get'),

@@ -1,0 +1,437 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import * as THREE from 'three'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { ContactShadows, Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
+
+import { CASE_DIMENSIONS, camadas } from './dimensions'
+import { VARIANTES } from './variants'
+import { geometriaBandeja } from './geometry/tray'
+import { geometriaTampa, geometriaDobradica } from './geometry/lid'
+import { geometriaHub } from './geometry/hub'
+import { geometriaDisco, geometriaMiolo } from './geometry/disc'
+import { criarPlastico, texturaRiscos } from './materials/plastic'
+import { criarMaterialDisco } from './materials/holoDisc'
+import { criarAtlas } from './stickers/atlas'
+import { criarEtiqueta } from './stickers/label'
+import { gerarLayout, SEMENTE_PADRAO } from './stickers/layout'
+import { geometriaAdesivo, criarMaterialAdesivos, criarMaterialEtiqueta } from './stickers/meshes'
+import { useLidToggle } from './interaction/useLidToggle'
+import { useCaseDrag } from './interaction/useCaseDrag'
+import { useHitTest } from './interaction/useHitTest'
+import { corDominante } from './color'
+import DiscBar from './DiscBar'
+import { suporteWebGL } from '../webgl'
+
+const D = CASE_DIMENSIONS
+const Z = camadas(D)
+const ABERTURA = (D.aberturaGraus * Math.PI) / 180
+
+// tocando: uma volta a cada ~1,8 s; pausado: para em 1,2 s
+const GIRO_ALVO = (Math.PI * 2) / 1.8
+const FREIO = GIRO_ALVO / 1.2
+const TRANCO = 2.6
+const TROCA_SAI = 0.28
+const TROCA_ENTRA = 0.34
+
+const NIVEIS = ['low', 'medium', 'high']
+const DPR = { low: [1, 1], medium: [1, 1.25], high: [1, 1.5] }
+const AMBIENTE = { low: 64, medium: 128, high: 256 }
+
+/* --------------------------------------------------------------------
+ * Iluminação: ambiente sem HDRI nenhum.
+ *
+ * Três faixas retangulares e um anel, renderizados uma vez num cubemap.
+ * São eles que fazem os reflexos lineares nas quinas do plástico — o
+ * brilho típico de estojo de CD — e o arco claro que corre pelo disco.
+ * ------------------------------------------------------------------ */
+function Luz({ qualidade }) {
+  return (
+    <>
+      <Environment resolution={AMBIENTE[qualidade]} frames={1}>
+        <Lightformer form="rect" intensity={4.5} position={[0, 3.2, 2]} scale={[9, 0.35, 1]} target={[0, 0, 0]} />
+        <Lightformer form="rect" intensity={3} position={[-4.5, 0.6, 1.5]} scale={[0.3, 7, 1]} target={[0, 0, 0]} />
+        <Lightformer form="rect" intensity={2} position={[4.2, -0.8, 2.4]} scale={[0.6, 6, 1]} target={[0, 0, 0]} />
+        <Lightformer form="ring" intensity={3} position={[0.6, 0.4, 5]} scale={2.4} target={[0, 0, 0]} />
+        <Lightformer form="rect" intensity={0.6} position={[0, -3, -2]} scale={[6, 2, 1]} color="#b9c6ff" target={[0, 0, 0]} />
+      </Environment>
+      <ambientLight intensity={0.2} />
+      <directionalLight position={[1.5, 2.5, 4]} intensity={0.6} />
+    </>
+  )
+}
+
+/* --------------------------------------------------------------------
+ * A cena
+ * ------------------------------------------------------------------ */
+function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pausado, semente, onInteracao }) {
+  const { gl, camera, invalidate } = useThree()
+
+  const raiz = useRef()
+  const pivo = useRef()
+  const discoGrupo = useRef()
+  const tampaMesh = useRef()
+  const bandejaMesh = useRef()
+  const discoMesh = useRef()
+
+  /* geometria: criada uma vez, liberada no desmonte */
+  const geo = useMemo(() => ({
+    bandeja: geometriaBandeja(D),
+    tampa: geometriaTampa(D),
+    dobradica: geometriaDobradica(D),
+    hub: geometriaHub(D),
+    disco: geometriaDisco(D),
+    miolo: geometriaMiolo(D),
+    encarte: new THREE.PlaneGeometry(D.encarte.largura, D.encarte.altura),
+  }), [])
+  useEffect(() => () => Object.values(geo).forEach((g) => g.dispose()), [geo])
+
+  /* materiais do plástico: dependem da qualidade */
+  const riscos = useMemo(() => texturaRiscos(), [])
+  useEffect(() => () => riscos.dispose(), [riscos])
+  const plastico = useMemo(() => ({
+    bandeja: criarPlastico({ qualidade, riscos, espessura: 0.03 }),
+    tampa: criarPlastico({ qualidade, riscos, espessura: 0.02 }),
+    // dobradiça e hub: opacos o bastante para aparecer através da tampa
+    // (a transmissão só enxerga o que é opaco)
+    dobradica: new THREE.MeshPhysicalMaterial({ color: '#dfe5ef', roughness: 0.28, clearcoat: 1, envMapIntensity: 1.1 }),
+    hub: new THREE.MeshPhysicalMaterial({ color: '#eef2f8', roughness: 0.2, clearcoat: 1, envMapIntensity: 1.2 }),
+    miolo: new THREE.MeshPhysicalMaterial({ color: '#e9eef4', roughness: 0.3, metalness: 0.1, clearcoat: 1, envMapIntensity: 1.1 }),
+  }), [qualidade, riscos])
+  useEffect(() => () => Object.values(plastico).forEach((m) => m.dispose()), [plastico])
+
+  /* o disco: material por variante */
+  const disco = useMemo(() => criarMaterialDisco(VARIANTES[variante] || VARIANTES.holo, D), [variante])
+  useEffect(() => () => disco.material.dispose(), [disco])
+
+  /* adesivos: atlas único gerado na montagem, layout por semente */
+  const atlas = useMemo(() => criarAtlas(), [])
+  const etiqueta = useMemo(() => criarEtiqueta(), [])
+  const matAdesivos = useMemo(() => criarMaterialAdesivos(atlas), [atlas])
+  const matEtiqueta = useMemo(() => criarMaterialEtiqueta(etiqueta.textura), [etiqueta])
+  useEffect(() => () => {
+    atlas.mapa.dispose()
+    atlas.mascara.dispose()
+    etiqueta.textura.dispose()
+    matAdesivos.material.dispose()
+    matEtiqueta.dispose()
+  }, [atlas, etiqueta, matAdesivos, matEtiqueta])
+
+  const adesivos = useMemo(() => gerarLayout(semente, D).map((a) => ({
+    ...a,
+    geometria: a.id === 'label'
+      ? geometriaAdesivo(null, etiqueta.proporcao, a.escala)
+      : geometriaAdesivo(atlas.celulas[a.id], 1, a.escala),
+  })), [semente, atlas, etiqueta])
+  useEffect(() => () => adesivos.forEach((a) => a.geometria.dispose()), [adesivos])
+
+  /* etiqueta e encarte acompanham a faixa */
+  const np = env.np
+  const [capa, setCapa] = useState(null)
+  useEffect(() => {
+    let vivo = true
+    const url = np && np.artworkUrl
+    corDominante(url).then((acento) => {
+      if (!vivo) return
+      etiqueta.desenhar({ titulo: np ? np.title : '—', artista: np ? np.artist : '', acento })
+      invalidate()
+    })
+    if (!url) { setCapa(null); return () => { vivo = false } }
+    const loader = new THREE.TextureLoader()
+    loader.setCrossOrigin('anonymous')
+    loader.load(url, (t) => {
+      if (!vivo) { t.dispose(); return }
+      t.colorSpace = THREE.SRGBColorSpace
+      setCapa((antiga) => { if (antiga) antiga.dispose(); return t })
+      invalidate()
+    }, undefined, () => vivo && setCapa(null))
+    return () => { vivo = false }
+  }, [np && np.trackKey, np && np.artworkUrl, np && np.title, etiqueta, invalidate])
+  useEffect(() => () => capa && capa.dispose(), [capa])
+
+  // nada tocando: estojo fechado
+  const temFaixa = Boolean(np)
+  useEffect(() => {
+    if (!temFaixa) { tampa.toggle(false); invalidate() }
+  }, [temFaixa, tampa, invalidate])
+
+  /* gestos e hit-test */
+  const alvos = useCallback(() => [tampaMesh.current, bandejaMesh.current, discoMesh.current], [])
+  const pick = useHitTest({ gl, camera, alvos, registrar: env.setHitTest })
+
+  const centroDisco = useCallback(() => {
+    const r = gl.domElement.getBoundingClientRect()
+    const p = new THREE.Vector3()
+    if (discoGrupo.current) discoGrupo.current.getWorldPosition(p)
+    p.project(camera)
+    return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height }
+  }, [gl, camera])
+
+  const drag = useCaseDrag({
+    alvo: useCallback(() => gl.domElement, [gl]),
+    pick,
+    centroDisco,
+    tampaAberta: useCallback(() => tampa.aberta(), [tampa]),
+    onClique: useCallback(() => { tampa.toggle(); onInteracao('abrir'); invalidate() }, [tampa, onInteracao, invalidate]),
+    onDuploDisco: controle.embaralhar,
+    onInteracao: useCallback(() => onInteracao('girar'), [onInteracao]),
+    acordar: invalidate,
+  })
+
+  /* frameloop sob demanda: só desenha quando algo mexe */
+  const animando = useRef(true)
+  useEffect(() => {
+    let raf = 0
+    const vigia = () => {
+      const f = frameRef.current
+      const agora = performance.now()
+      if (animando.current
+          || (f.playing && !pausado)
+          || agora - f.lineChangedAt < 900
+          || agora - f.trackChangedAt < 1500) invalidate()
+      raf = requestAnimationFrame(vigia)
+    }
+    vigia()
+    return () => cancelAnimationFrame(raf)
+  }, [frameRef, invalidate, pausado])
+
+  /* o quadro */
+  const giro = useRef({ w: 0, ultimaFaixa: -1, grave: 0, agudo: 0 })
+  const troca = controle.troca
+
+  useFrame((_s, dtBruto) => {
+    const dt = Math.min(0.05, dtBruto)
+    const f = frameRef.current
+    const g = giro.current
+
+    const mexeGesto = drag.step(dt)
+    const mexeTampa = tampa.step(dt)
+    const st = drag.estado
+
+    if (raiz.current) {
+      raiz.current.rotation.set(st.rotX + st.tiltX, st.rotY + st.tiltY, 0)
+      raiz.current.scale.setScalar(st.zoom * 0.92)
+      // aberta, a tampa sai para a esquerda: o estojo anda um pouco para a direita
+      raiz.current.position.x = 0.24 * tampa.estado.x
+    }
+    if (pivo.current) pivo.current.rotation.y = -tampa.estado.x * ABERTURA
+
+    /* giro do disco */
+    const tocando = !pausado && (f.np ? f.playing : f.level > 0.02)
+    if (f.trackChangedAt !== g.ultimaFaixa) {
+      if (g.ultimaFaixa !== -1 && f.np) g.w -= TRANCO     // o tranco da troca de faixa
+      g.ultimaFaixa = f.trackChangedAt
+    }
+    let delta
+    if (st.modo === 'scratch') {
+      delta = st.scratchDelta
+      st.scratchDelta = 0
+      g.w = st.scratchW
+    } else {
+      if (tocando) g.w += (GIRO_ALVO - g.w) * (1 - Math.exp(-dt * 2.2))
+      else g.w = Math.sign(g.w) * Math.max(0, Math.abs(g.w) - FREIO * dt)
+      delta = g.w * dt
+    }
+    if (discoGrupo.current) discoGrupo.current.rotation.z += delta
+
+    /* reação ao áudio: o grave estica a iridescência, o agudo acende o grão */
+    g.grave += ((tocando ? f.bass : 0) - g.grave) * (1 - Math.exp(-dt * 10))
+    g.agudo += ((tocando ? f.treble : 0) - g.agudo) * (1 - Math.exp(-dt * 12))
+    const v = VARIANTES[variante] || VARIANTES.holo
+    disco.material.iridescenceThicknessRange[1] = v.faixa[1] + g.grave * 650
+    disco.uniforms.uTreble.value = Math.min(1, g.agudo * 2.2)
+
+    /* pulso da troca de linha da letra */
+    const pulso = Math.exp(-((performance.now() - f.lineChangedAt) / 1000) * 6)
+    matAdesivos.uniforms.uPulso.value = pulso
+    matEtiqueta.emissiveIntensity = pulso * 0.35
+
+    /* troca de disco: o atual sobe e sai, o novo desce e entra */
+    let mexeTroca = false
+    if (troca.fase && discoGrupo.current) {
+      troca.t += dt
+      const dur = troca.fase === 'sai' ? TROCA_SAI : TROCA_ENTRA
+      const p = Math.min(1, troca.t / dur)
+      const e = troca.fase === 'sai' ? p * p : 1 - (1 - p) * (1 - p)
+      const fora = troca.fase === 'sai' ? e : 1 - e
+      discoGrupo.current.position.y = fora * 1.7
+      discoGrupo.current.position.z = Z.discoFundo + fora * 0.35
+      if (p >= 1) {
+        if (troca.fase === 'sai') { troca.fase = 'entra'; troca.t = 0; controle.aplicarVariante() }
+        else { troca.fase = null; discoGrupo.current.position.y = 0; discoGrupo.current.position.z = Z.discoFundo }
+      }
+      mexeTroca = true
+    }
+
+    animando.current = mexeGesto || mexeTampa || mexeTroca || Math.abs(g.w) > 1e-3 || pulso > 0.01
+  })
+
+  const cx = D.disco.centroX
+
+  return (
+    <group ref={raiz}>
+      <mesh ref={bandejaMesh} geometry={geo.bandeja} material={plastico.bandeja} userData={{ parte: 'bandeja' }} renderOrder={2} />
+
+      {encarte && capa && (
+        <mesh geometry={geo.encarte} position={[cx * 0.5, 0, Z.encarte]}>
+          <meshStandardMaterial map={capa} roughness={0.55} />
+        </mesh>
+      )}
+
+      <mesh geometry={geo.hub} material={plastico.hub} position={[cx, 0, Z.hubFundo]} />
+
+      <group ref={discoGrupo} position={[cx, 0, Z.discoFundo]}>
+        <mesh ref={discoMesh} geometry={geo.disco} material={disco.material} userData={{ parte: 'disco' }} />
+        <mesh geometry={geo.miolo} material={plastico.miolo} />
+        {(VARIANTES[variante] || VARIANTES.holo).adesivos && adesivos.map((a, i) => (
+          <mesh
+            key={`${semente}:${i}`}
+            geometry={a.geometria}
+            material={a.id === 'label' ? matEtiqueta : matAdesivos.material}
+            position={[Math.cos(a.angulo) * a.raio, Math.sin(a.angulo) * a.raio, D.disco.espessura + 0.0008 + i * 0.0002]}
+            rotation={[0, 0, a.angulo + a.rotacao - Math.PI / 2]}
+            scale={a.escala}
+          />
+        ))}
+      </group>
+
+      <mesh geometry={geo.dobradica} material={plastico.dobradica} position={[-D.largura / 2, 0, Z.dobradicaZ]} />
+
+      <group ref={pivo} position={[-D.largura / 2, 0, Z.dobradicaZ]}>
+        <mesh ref={tampaMesh} geometry={geo.tampa} material={plastico.tampa} userData={{ parte: 'tampa' }} renderOrder={3} />
+      </group>
+    </group>
+  )
+}
+
+/* --------------------------------------------------------------------
+ * A skin: canvas, qualidade, dica e a barra de discos
+ * ------------------------------------------------------------------ */
+export default function CdCaseSkin({ frameRef, env }) {
+  const { settings, setSettings } = env
+  const { gl2 } = suporteWebGL()
+
+  // qualidade: a pedida, ou a que o PerformanceMonitor achar (Automática);
+  // sem WebGL2, sempre a baixa
+  const [nivelAuto, setNivelAuto] = useState('medium')
+  const pedida = settings.quality || 'auto'
+  const qualidade = !gl2 ? 'low' : pedida === 'auto' ? nivelAuto : pedida
+
+  const tampa = useLidToggle()
+  const [aberta, setAberta] = useState(false)
+  const [pausado, setPausado] = useState(false)
+  const [semente, setSemente] = useState(SEMENTE_PADRAO)
+  const [variante, setVariante] = useState(settings.cdVariant || 'holo')
+  const invalidar = useRef(() => {})
+
+  // a variante salva pode mudar por fora (outra janela, reinício)
+  useEffect(() => {
+    if (settings.cdVariant && !controle.troca.fase) setVariante(settings.cdVariant)
+  }, [settings.cdVariant]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* dica "tap to open · drag to spin": some depois dos primeiros usos */
+  const [dica, setDica] = useState((settings.hintsSeen || 0) < 3)
+  const contou = useRef(false)
+  const onInteracao = useCallback(() => {
+    setAberta(tampa.aberta())
+    if (contou.current) return
+    contou.current = true
+    setDica(false)
+    setSettings({ hintsSeen: (settings.hintsSeen || 0) + 1 })
+  }, [tampa, setSettings, settings.hintsSeen])
+
+  const controle = useMemo(() => ({
+    troca: { fase: null, t: 0, proxima: null },
+    embaralhar: () => {
+      setSemente((s) => (s * 1103515245 + 12345) >>> 0)
+      invalidar.current()
+    },
+    aplicarVariante: () => {},
+  }), [])
+  controle.aplicarVariante = () => {
+    const v = controle.troca.proxima
+    if (!v) return
+    setVariante(v)
+    setSettings({ cdVariant: v })
+  }
+
+  const trocarDisco = (v) => {
+    if (v === variante || controle.troca.fase) return
+    // fechado, o disco sairia atravessando a tampa
+    if (!tampa.aberta()) { tampa.toggle(true); setAberta(true) }
+    controle.troca.proxima = v
+    controle.troca.fase = 'sai'
+    controle.troca.t = 0
+    invalidar.current()
+  }
+
+  const abrir = () => { tampa.toggle(); setAberta(tampa.aberta()); onInteracao(); invalidar.current() }
+
+  return (
+    <div className="skin-canvas cd-skin">
+      <Canvas
+        frameloop="demand"
+        dpr={DPR[qualidade]}
+        camera={{ fov: 30, position: [0, 0.05, 5.1], near: 0.1, far: 30 }}
+        gl={{ alpha: true, antialias: qualidade !== 'low', powerPreference: 'default' }}
+        onCreated={({ gl, invalidate }) => {
+          gl.setClearColor(0x000000, 0)
+          /* O three, antes do passe de transmissão, troca o fundo
+           * transparente por branco a 50% (renderTransmissionPass: "if
+           * clearAlpha < 1, setClearColor(0xffffff, 0.5)"). Numa página
+           * isso evita refração preta; numa janela transparente sobre a
+           * área de trabalho, deixa o plástico leitoso e opaco. Aqui o
+           * vazio continua vazio: o que está atrás do estojo é o desktop. */
+          const original = gl.setClearColor.bind(gl)
+          gl.setClearColor = (cor, alfa) => (cor === 0xffffff && alfa === 0.5 ? original(0x000000, 0) : original(cor, alfa))
+          gl.toneMapping = THREE.ACESFilmicToneMapping
+          invalidar.current = invalidate
+        }}
+      >
+        {pedida === 'auto' && gl2 && (
+          <PerformanceMonitor
+            flipflops={3}
+            onDecline={() => setNivelAuto((n) => NIVEIS[Math.max(0, NIVEIS.indexOf(n) - 1)])}
+            onIncline={() => setNivelAuto((n) => NIVEIS[Math.min(2, NIVEIS.indexOf(n) + 1)])}
+            onFallback={() => setNivelAuto('low')}
+          />
+        )}
+        <Luz qualidade={qualidade} />
+        <Cena
+          frameRef={frameRef}
+          env={env}
+          qualidade={qualidade}
+          tampa={tampa}
+          controle={controle}
+          variante={variante}
+          encarte={settings.cdInlay !== false}
+          pausado={pausado}
+          semente={semente}
+          onInteracao={onInteracao}
+        />
+        {qualidade !== 'low' && (
+          <ContactShadows
+            position={[0, -0.86, 0]}
+            opacity={0.42}
+            scale={4}
+            blur={2.6}
+            far={1.6}
+            resolution={qualidade === 'high' ? 512 : 256}
+          />
+        )}
+      </Canvas>
+
+      {dica && <p className="cd-dica">tap to open · drag to spin</p>}
+
+      <DiscBar
+        variante={variante}
+        aberta={aberta}
+        encarte={settings.cdInlay !== false}
+        pausado={pausado}
+        onVariante={trocarDisco}
+        onAbrir={abrir}
+        onEncarte={() => setSettings({ cdInlay: settings.cdInlay === false })}
+        onPausar={() => { setPausado((p) => !p); invalidar.current() }}
+      />
+    </div>
+  )
+}
