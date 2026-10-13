@@ -1,0 +1,17 @@
+{
+  "orb": {
+    "name": "Orb",
+    "size": { "width": 320, "height": 380 },
+    "lyricsPlacement": "below"
+  },
+  "cd-case": {
+    "name": "CD Case",
+    "size": { "width": 420, "height": 480 },
+    "lyricsPlacement": "below"
+  },
+  "lyrics": {
+    "name": "Lyrics",
+    "size": { "width": 320, "height": 380 },
+    "lyricsPlacement": "overlay"
+  }
+}

@@ -17,8 +17,9 @@
  */
 
 const { parseLrc, pickBest } = require('./lyrics')
+const { createLyricsStore } = require('./lyricsStore')
 
-const AGENTE = 'ruido/2.0 (https://github.com/pmsantanna/noise)'
+const AGENTE = 'Noise/0.2 (https://github.com/pmsantanna/noise)'
 const BASE = 'https://lrclib.net/api'
 
 const TIMEOUT_MS = 8000
@@ -26,6 +27,8 @@ const ESPERAS_MS = [1000, 2000, 4000, 8000]   // 1 + 4 retries = 5 tentativas
 const JITTER = 0.2
 const RODADA_SILENCIOSA_MS = 60 * 1000
 const CACHE_NEGATIVO_MS = 24 * 60 * 60 * 1000
+const DEBOUNCE_MS = 800
+const PROVEDOR = 'lrclib'
 
 const TRANSITORIOS = new Set([429, 500, 502, 503, 504])
 
@@ -153,32 +156,58 @@ async function pedirComRetry(url, ctx) {
   throw new FalhaLetra('unavailable', `${ultimo} ${url}`)
 }
 
+/** O resultado do LRCLIB no formato `Lyrics` da spec. */
+function comoLetra(r) {
+  if (!r) return null
+  if (r.syncedLyrics) {
+    const lines = parseLrc(r.syncedLyrics)
+    if (lines.length) return { kind: 'synced', lines, provider: PROVEDOR }
+  }
+  if (r.instrumental) return { kind: 'instrumental' }
+  if (r.plainLyrics && r.plainLyrics.trim()) return { kind: 'plain', text: r.plainLyrics.trim(), provider: PROVEDOR }
+  return null
+}
+
 /**
- * Busca a letra sincronizada de uma faixa.
+ * Busca a letra de uma faixa no LRCLIB — passos 3 e 4 da cadeia da spec.
  *
- * Duas consultas. A exata casa assinatura completa — título, artista,
- * álbum e duração — e é a que devolve a gravação certa quando os
- * catálogos concordam. Quando não concordam ela dá 404, e aí vale a busca
- * por texto, com os candidatos filtrados por duração. Cada consulta tem a
- * própria sequência de retry.
+ * A consulta exata casa a assinatura completa — título, artista, álbum e
+ * duração — e é a que devolve a gravação certa quando os catálogos
+ * concordam. Sem duração ela nem é feita: o LRCLIB casa a exata pela
+ * duração, e sem ela o pedido só erraria. Quando a exata não traz letra
+ * sincronizada vale a busca por texto, com os candidatos pontuados por
+ * `pickBest`.
  *
- * Devolve `{ status: 'ready', lines }` ou `{ status: 'not_found' }`;
- * falha transitória esgotada ou pedido inválido sobem como `FalhaLetra`.
+ * O passo 2 da spec ("provedor atual do Noise para Spotify") é este mesmo
+ * LRCLIB: o app nunca teve outro provedor de letra. Para o Spotify, o que
+ * muda é a entrada — álbum e duração exatos vindos do próprio Spotify.
+ *
+ * Preferência: sincronizada exata, sincronizada da busca, instrumental,
+ * simples exata, simples da busca. Sincronizada ganha de tudo porque é o
+ * que a tela foi feita para mostrar; a simples é o consolo.
+ *
+ * Devolve sempre um `Lyrics` (`kind: 'none'` quando não achou nada).
+ * Falha transitória esgotada sobe como `FalhaLetra('unavailable')`. Um
+ * 400 na exata não impede a busca por texto; na busca, sobe como fatal.
  */
 async function lookup({ title, artist, album, durationMs }, ctx) {
-  const q = new URLSearchParams({
-    track_name: title,
-    artist_name: artist,
-    album_name: album || '',
-  })
-  // duração zero não é duração: mandada assim, a consulta exata erraria
-  // por definição em vez de simplesmente não ser levada em conta
-  if (Number(durationMs) > 0) q.set('duration', String(Math.round(durationMs / 1000)))
-
-  const exato = await pedirComRetry(`${BASE}/get?${q}`, ctx)
-  if (exato && exato.syncedLyrics) {
-    return { status: 'ready', lines: parseLrc(exato.syncedLyrics), source: 'exact' }
+  let exato = null
+  if (Number(durationMs) > 0) {
+    const q = new URLSearchParams({
+      track_name: title,
+      artist_name: artist,
+      album_name: album || '',
+      duration: String(Math.round(durationMs / 1000)),
+    })
+    try {
+      exato = await pedirComRetry(`${BASE}/get?${q}`, ctx)
+    } catch (e) {
+      if (!(e instanceof FalhaLetra && e.kind === 'fatal')) throw e
+    }
   }
+
+  const doExato = comoLetra(exato)
+  if (doExato && doExato.kind === 'synced') return doExato
 
   const busca = await pedirComRetry(`${BASE}/search?${new URLSearchParams({
     track_name: title,
@@ -186,20 +215,17 @@ async function lookup({ title, artist, album, durationMs }, ctx) {
   })}`, ctx)
 
   const achado = pickBest(busca, { title, artist, durationMs })
-  if (achado) {
-    return { status: 'ready', lines: parseLrc(achado.syncedLyrics), source: 'search' }
-  }
+  const daBusca = comoLetra(achado)
+  if (daBusca && daBusca.kind === 'synced') return daBusca
 
-  // letra sem marcação de tempo existe, mas rolar texto fora de hora é
-  // pior do que dizer que não há — para a tela, é "sem letra"
-  return { status: 'not_found', plain: Boolean(exato && exato.plainLyrics) }
+  return doExato || daBusca || { kind: 'none' }
 }
 
 /**
- * Chave de cache: a mesma música repetida não volta ao LRCLIB.
+ * Chave de cache: `artista|título|duração arredondada`.
  *
  * Duração em segundos, não em ms: o SMTC do Windows publica a linha do
- * tempo com ruído de milissegundos entre uma leitura e outra.
+ * tempo com variação de milissegundos entre uma leitura e outra.
  */
 function chave(t) {
   const dur = Math.round((Number(t.durationMs) || 0) / 1000)
@@ -209,48 +235,46 @@ function chave(t) {
 /**
  * O dono do ciclo de vida de uma busca.
  *
- * O laço de consulta do processo principal chama `track()` a cada leitura
- * e recebe na hora o estado da faixa — sem esperar a busca, que roda por
- * fora e avisa por `onChange` quando muda de estado. Assim os retries,
- * que podem somar dezenas de segundos, não seguram a reancoragem da
- * letra.
+ * Quem chama informa a faixa com `track()` a cada leitura e recebe na hora
+ * o estado dela — sem esperar a busca, que roda por fora e avisa por
+ * `onChange` quando muda. Assim os retries, que podem somar dezenas de
+ * segundos, não seguram nada.
  *
- * Trocou de faixa: o AbortController da anterior aborta, os retries
- * pendentes morrem e qualquer resposta atrasada é descartada antes de
- * tocar no estado.
+ * Cadeia da spec: o cache responde na hora; o LRCLIB só depois de 800 ms
+ * na mesma faixa (debounce — pular dez faixas seguidas não vira dez
+ * buscas); nada achado vira `none`, guardado por 24 h.
  *
- * Estados: `loading`, `ready`, `not_found`, `unavailable`. Durante os
- * retries o estado fica em `loading` do começo ao fim — a tela não pisca
- * a cada tentativa.
+ * Trocou de faixa: o AbortController da anterior aborta, o debounce e os
+ * retries pendentes morrem e qualquer resposta atrasada é descartada antes
+ * de tocar no estado — a resposta cujo `trackKey` não é mais o atual não
+ * pinta nada.
+ *
+ * Estado: `{ status, lyrics }`, com `status` em `loading | ready |
+ * unavailable`. `ready` carrega um `Lyrics` de qualquer tipo, inclusive
+ * `none`. Durante os retries o estado fica em `loading` do começo ao fim —
+ * a tela não pisca a cada tentativa.
  */
 function createLyricsController(opts) {
   const {
     fetch,
+    store = createLyricsStore(),
     onChange = () => {},
     log = () => {},
     sleep = dormir,
     random = Math.random,
-    now = () => Date.now(),
     setTimer = setTimeout,
     clearTimer = clearTimeout,
+    debounceMs = DEBOUNCE_MS,
   } = opts
 
-  const cache = new Map()     // chave → { status, lines, expira? }
-  let atual = null            // { key, track, ctrl, estado, silencioso }
+  let atual = null            // { key, track, ctrl, estado, silencioso, espera }
 
   function emitir() {
     if (atual) onChange(atual.key, atual.estado)
   }
 
-  function lerCache(key) {
-    const c = cache.get(key)
-    if (!c) return null
-    if (c.expira && now() > c.expira) { cache.delete(key); return null }
-    return c
-  }
-
   async function rodar(alvo, silenciosa) {
-    if (!silenciosa) alvo.estado = { status: 'loading', lines: [] }
+    if (!silenciosa) alvo.estado = { status: 'loading', lyrics: null }
 
     const ctx = {
       fetch,
@@ -262,23 +286,20 @@ function createLyricsController(opts) {
 
     let fim
     try {
-      const r = await lookup(alvo.track, ctx)
-      fim = r.status === 'ready'
-        ? { status: 'ready', lines: r.lines }
-        : { status: 'not_found', lines: [] }
-      cache.set(alvo.key, r.status === 'ready'
-        ? { ...fim }
-        : { ...fim, expira: now() + CACHE_NEGATIVO_MS })
+      const lyrics = await lookup(alvo.track, ctx)
+      if (alvo.ctrl.signal.aborted) return
+      fim = { status: 'ready', lyrics }
+      store.set(alvo.key, lyrics, lyrics.kind === 'none' ? CACHE_NEGATIVO_MS : 0)
     } catch (e) {
       // faixa trocada no meio: o resultado não pertence a mais ninguém
       if (alvo.ctrl.signal.aborted || (e && e.name === 'AbortError')) return
       if (e instanceof FalhaLetra && e.kind === 'fatal') {
         log({ faixa: alvo.key, final: 'fatal', motivo: e.detalhe, parametros: alvo.track })
-        fim = { status: 'not_found', lines: [] }
-        cache.set(alvo.key, { ...fim, expira: now() + CACHE_NEGATIVO_MS })
+        fim = { status: 'ready', lyrics: { kind: 'none' } }
+        store.set(alvo.key, fim.lyrics, CACHE_NEGATIVO_MS)
       } else {
         log({ faixa: alvo.key, final: 'unavailable', motivo: (e && e.detalhe) || String(e) })
-        fim = { status: 'unavailable', lines: [], detalhe: (e && e.detalhe) || String(e) }
+        fim = { status: 'unavailable', lyrics: null, detalhe: (e && e.detalhe) || String(e) }
       }
     }
 
@@ -299,42 +320,58 @@ function createLyricsController(opts) {
     if (!atual) return
     atual.ctrl.abort()
     if (atual.silencioso) clearTimer(atual.silencioso)
+    if (atual.espera) clearTimer(atual.espera)
     atual = null
   }
 
-  function iniciar(track, key) {
-    const alvo = { key, track, ctrl: new AbortController(), estado: null, silencioso: null }
+  function iniciar(track, key, imediato) {
+    const alvo = { key, track, ctrl: new AbortController(), estado: null, silencioso: null, espera: null }
     atual = alvo
-    const c = lerCache(key)
+    const c = store.get(key)
     if (c) {
-      alvo.estado = { status: c.status, lines: c.lines }
+      alvo.estado = { status: 'ready', lyrics: c.lyrics }
       return alvo.estado
     }
-    rodar(alvo, false)
+    alvo.estado = { status: 'loading', lyrics: null }
+    if (imediato || !(debounceMs > 0)) {
+      rodar(alvo, false)
+    } else {
+      alvo.espera = setTimer(() => {
+        alvo.espera = null
+        if (atual === alvo && !alvo.ctrl.signal.aborted) rodar(alvo, false)
+      }, debounceMs)
+    }
     return alvo.estado
   }
 
   return {
-    /** Informa a faixa tocando agora; devolve o estado atual da letra. */
-    track(track) {
-      const key = chave(track)
+    /**
+     * Informa a faixa tocando agora; devolve o estado atual da letra.
+     * `key` é opcional — quem chama pode ter a própria regra de identidade.
+     */
+    track(track, key = chave(track)) {
       if (atual && atual.key === key) return atual.estado
       abandonar()
-      return iniciar(track, key)
+      return iniciar(track, key, false)
     },
 
-    /** "Tentar de novo": esquece o cache negativo e recomeça do zero. */
+    /** "Tentar de novo": esquece o cache negativo e recomeça do zero, já. */
     retry() {
       if (!atual) return null
       const { track, key } = atual
-      cache.delete(key)
+      store.delete(key)
       abandonar()
-      const estado = iniciar(track, key)
+      const estado = iniciar(track, key, true)
       emitir()
       return estado
     },
 
-    /** Nada tocando ou pele fechada: cancela o que estiver em voo. */
+    /** A chave da faixa em andamento, ou null. */
+    current() {
+      return atual ? atual.key : null
+    },
+
+    /** Nada tocando, ou faixa que não leva letra: cancela o que estiver em voo. */
     stop: abandonar,
   }
 }
@@ -352,4 +389,5 @@ module.exports = {
   ESPERAS_MS,
   RODADA_SILENCIOSA_MS,
   CACHE_NEGATIVO_MS,
+  DEBOUNCE_MS,
 }

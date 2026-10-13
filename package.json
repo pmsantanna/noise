@@ -1,15 +1,17 @@
 {
-  "name": "ruido",
-  "version": "0.1.0",
+  "name": "noise",
+  "productName": "Noise",
+  "version": "0.2.0",
   "private": true,
-  "description": "A chrome orb that listens to whatever your machine is playing.",
+  "description": "A chrome orb — or a CD case — that listens to whatever your machine is playing, and sings along.",
   "main": "electron/main.js",
   "scripts": {
     "dev": "concurrently -k \"vite\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
     "build": "vite build",
     "prestart": "vite build",
     "start": "electron .",
-    "package": "vite build && electron-builder --win",
+    "sidecar:build": "dotnet publish sidecar -c Release -o sidecar/dist",
+    "package": "npm run sidecar:build && vite build && electron-builder --win",
     "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {
@@ -27,12 +29,22 @@
     "wait-on": "^7.2.0"
   },
   "build": {
-    "appId": "io.pmsantanna.ruido",
-    "productName": "Ruido",
+    "appId": "dev.pedro.noise",
+    "productName": "Noise",
+    "artifactName": "Noise-Setup-${version}.${ext}",
     "files": [
       "dist/**",
       "electron/**",
       "shared/**"
+    ],
+    "extraResources": [
+      {
+        "from": "sidecar/dist",
+        "to": "sidecar",
+        "filter": [
+          "NoiseNowPlaying.exe"
+        ]
+      }
     ],
     "win": {
       "target": "nsis"

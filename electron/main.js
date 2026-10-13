@@ -1,25 +1,46 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, session, desktopCapturer, screen, nativeImage } = require('electron')
+const fs = require('fs')
 const path = require('path')
 
+const APP_ID = 'dev.pedro.noise'
 const MARGIN = 24
 
-// mesma proporção nos três: o orbe ocupa a mesma fatia da janela em
-// qualquer tamanho
-const SIZES = {
-  mini:   { label: 'Mini',   width: 160, height: 190 },
-  small:  { label: 'Small',  width: 200, height: 238 },
-  medium: { label: 'Medium', width: 260, height: 309 },
-  large:  { label: 'Large',  width: 320, height: 380 },
-}
-const DEFAULT_SIZE = 'large'
+/* O nome do app vem do package.json (`productName`), e é dele que o
+ * Electron tira a pasta `userData`. Fixar aqui também garante o nome certo
+ * quando o app roda com `electron .` sem empacotar. */
+app.setName('Noise')
+app.setPath('userData', path.join(app.getPath('appData'), 'Noise'))
 
 // A mesma lista que o renderer usa. Em JSON justamente para caber nos dois
 // lados: aqui é CommonJS e não dá para importar o módulo ES de src/.
 const THEMES = require('../shared/themes.json')
+const SKINS = require('../shared/skins.json')
 const spotify = require('./spotify')
 const desktop = require('./desktop')
 const { buscar } = require('./rede')
-const { createLyricsController, chave } = require('./lyricsClient')
+const { createLyricsController } = require('./lyricsClient')
+const { createLyricsStore } = require('./lyricsStore')
+const { createSessionTracker } = require('./sessions')
+const { createNowPlaying } = require('./nowPlaying')
+const { createSmtcSupervisor } = require('./smtc')
+const { createSettings, migrarPasta } = require('./settings')
+const { appKey } = require('./apps')
+
+/* --------------------------------------------------------------------
+ * Tamanho da janela.
+ *
+ * Cada skin declara o próprio tamanho cheio (shared/skins.json); os
+ * tamanhos do menu são escalas dele. Mini, Small e Medium são as mesmas
+ * proporções de sempre do orbe: 160, 200 e 260 de largura sobre 320.
+ * ------------------------------------------------------------------ */
+
+const SIZES = {
+  mini:   { label: 'Mini',   scale: 0.5 },
+  small:  { label: 'Small',  scale: 0.625 },
+  medium: { label: 'Medium', scale: 0.8125 },
+  large:  { label: 'Large',  scale: 1 },
+}
+const DEFAULT_SIZE = 'large'
 
 let win = null
 let tray = null
@@ -34,211 +55,256 @@ const ui = {
   mesh: true,
   size: DEFAULT_SIZE,
   theme: 'aurora',
-  skin: 'wire',
+  extraHeight: 0,   // a faixa de letra embaixo da skin, medida pelo renderer
+  fixedHeight: 0,   // skin desligada: o renderer mede o que sobrou
 }
 
-const SKINS = {
-  wire: 'Wireframe',
-  hexcore: 'Hexcore',
-  sigil: 'Sigil  (chrome)',
-  lyrics: 'Lyrics  (Spotify)',
+// detalhe técnico (código HTTP, endpoint, tentativa) só aparece na tela
+// com NOISE_DEBUG=1, e mesmo assim como tooltip; o lugar dele é o log
+const DEBUG = Boolean(process.env.NOISE_DEBUG)
+
+/* --------------------------------------------------------------------
+ * Configurações, cache e migração do nome antigo.
+ * ------------------------------------------------------------------ */
+
+/**
+ * O app se chamava de outro jeito, e o `userData` sai do nome. Na primeira
+ * execução com o nome novo, o que existir na pasta antiga é copiado. As
+ * duas grafias porque em desenvolvimento a pasta saía do `name` do
+ * package.json (minúsculo) e empacotado, do `productName`.
+ */
+function migrarUserData() {
+  const destino = app.getPath('userData')
+  const base = app.getPath('appData')
+  const antigos = ['ruido', 'Ruido'].map((n) => path.join(base, n))
+  for (const origem of antigos) {
+    if (!fs.existsSync(origem)) continue
+    const copiados = migrarPasta(origem, destino, ['spotify.json', 'settings.json', 'lyrics-cache.json'])
+    if (copiados.length) console.log('[migração]', origem, '→', destino, copiados.join(', '))
+  }
 }
 
-/* ---------------------------------------------------------------------
- * Letra sincronizada.
+let settings = null
+let store = null
+let letras = null
+let tracker = null
+let np = null
+let smtc = null
+
+function cfg() {
+  return settings.get()
+}
+
+function enviar(canal, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(canal, payload)
+}
+
+function aplicarConfig(parcial) {
+  const antes = cfg()
+  const depois = settings.set(parcial)
+  enviar('settings:update', depois)
+  if (antes.skin !== depois.skin) applyBounds(300)
+  // letra ligada/desligada, fonte ou fixação mudaram: a escolha muda junto
+  np.recalcular()
+  ligarFontes()
+  refreshTray()
+  return depois
+}
+
+/* --------------------------------------------------------------------
+ * Fontes do now playing.
  *
- * O renderer não pergunta a posição sessenta vezes por segundo — recebe as
- * linhas uma vez e uma âncora (posição + instante da leitura) e toca o
- * próprio relógio a partir dali. A consulta ao Spotify só reancora.
- *
- * Reancorar importa porque relógio local escorrega, e porque pausa e busca
- * mudam a posição sem aviso; sem a consulta periódica a letra seguiria
- * correndo com a música parada.
- * ------------------------------------------------------------------- */
+ * O sidecar do SMTC fica de pé enquanto o app está aberto — é barato e é
+ * dele que a skin tira título e capa, com ou sem letra. A Web API do
+ * Spotify só é consultada quando conectada, e o AppleScript só no macOS.
+ * ------------------------------------------------------------------ */
 
 const INTERVALO_TOCANDO = 3000
 const INTERVALO_PARADO = 8000
 
-let relogioLetra = null
-// a última leitura de reprodução: quando a busca termina por fora do laço,
-// a letra sai na hora com a âncora mais recente em vez de esperar a
-// próxima consulta
-let ultimaLeitura = null
-
-// detalhe técnico (código HTTP, endpoint, tentativa) só aparece na tela
-// com RUIDO_DEBUG=1, e mesmo assim como tooltip; o lugar dele é o log
-const DEBUG = Boolean(process.env.RUIDO_DEBUG)
-
-const letras = createLyricsController({
-  fetch: buscar,
-  log: (d) => console.warn('[lyrics]', JSON.stringify(d)),
-  // a busca termina fora do laço; só sai se ainda for a faixa tocando
-  onChange: (key, estado) => {
-    if (ultimaLeitura && chave(ultimaLeitura.track) === key) enviarLeitura(ultimaLeitura, estado)
-  },
-})
-
-function enviarLetra(payload) {
-  if (win && !win.isDestroyed()) win.webContents.send('lyrics:state', payload)
-}
+let relogioWeb = null
+let relogioMac = null
+let falhaWeb = null
 
 /**
- * O botão "Connect Spotify" depende só do estado da conexão.
+ * O executável do sidecar.
  *
- * Aparece numa única situação: nada detectado localmente, a integração
- * Web configurada (tem Client ID) e sem token. Falha de letra não entra
- * na conta — antes entrava, e o botão surgia ao lado de um 503 do LRCLIB
- * com o Spotify do desktop tocando normalmente.
+ * Empacotado, ele vai em `resources/sidecar` (extraResources do
+ * electron-builder). Em desenvolvimento, em `sidecar/dist`, onde o
+ * `npm run sidecar:build` o deixa. `NOISE_SIDECAR` aponta outro — um
+ * `.js` roda com o Node do próprio Electron, o que permite testar o fluxo
+ * inteiro com um sidecar falso em qualquer sistema.
  */
-function mostrarConectar(detectouLocal) {
-  return !detectouLocal && Boolean(spotify.clientId()) && !spotify.connected()
+function comandoSidecar() {
+  const forcado = process.env.NOISE_SIDECAR
+  if (forcado) {
+    if (/\.c?js$/i.test(forcado)) {
+      return { cmd: process.execPath, args: [path.resolve(forcado)], env: { ELECTRON_RUN_AS_NODE: '1' } }
+    }
+    return { cmd: forcado, args: [] }
+  }
+  if (process.platform !== 'win32') return null
+  const exe = app.isPackaged
+    ? path.join(process.resourcesPath, 'sidecar', 'NoiseNowPlaying.exe')
+    : path.join(__dirname, '..', 'sidecar', 'dist', 'NoiseNowPlaying.exe')
+  return fs.existsSync(exe) ? { cmd: exe, args: [] } : { missing: true }
 }
 
-function enviarLeitura(leitura, estado) {
-  const e = estado || { status: 'loading', lines: [] }
-  enviarLetra({
-    status: e.status,
-    lines: e.lines,
-    debug: DEBUG ? (e.detalhe || null) : null,
-    showConnect: leitura.showConnect,
-    fonte: leitura.fonte,
-    track: leitura.track,
-    progressMs: leitura.progressMs,
-    at: leitura.at,
-    playing: leitura.playing,
+function ligarFontes() {
+  smtc.start()
+
+  const querWeb = spotify.connected() && cfg().preferredSource !== 'smtc'
+  if (querWeb && !relogioWeb) {
+    const rodar = async () => {
+      let espera = INTERVALO_PARADO
+      try {
+        const leitura = await spotify.nowPlaying()
+        falhaWeb = null
+        np.setWeb(leitura)
+        if (leitura && leitura.playing) espera = INTERVALO_TOCANDO
+      } catch (e) {
+        // a Web API caiu: o motivo vai para o log e o SMTC segue sozinho
+        falhaWeb = String((e && e.message) || e)
+        console.warn('[spotify-web]', falhaWeb)
+        np.setWeb(null)
+      }
+      if (relogioWeb) relogioWeb = setTimeout(rodar, espera)
+    }
+    relogioWeb = setTimeout(rodar, 0)
+  } else if (!querWeb && relogioWeb) {
+    clearTimeout(relogioWeb)
+    relogioWeb = null
+    np.setWeb(null)
+  }
+
+  if (desktop.disponivel() && !relogioMac) {
+    const rodar = async () => {
+      let leitura = null
+      try { leitura = await desktop.nowPlaying() } catch {}
+      np.setMac(leitura)
+      if (relogioMac) relogioMac = setTimeout(rodar, leitura && leitura.playing ? INTERVALO_TOCANDO : INTERVALO_PARADO)
+    }
+    relogioMac = setTimeout(rodar, 0)
+  }
+}
+
+function desligarFontes() {
+  smtc.stop()
+  if (relogioWeb) clearTimeout(relogioWeb)
+  if (relogioMac) clearTimeout(relogioMac)
+  relogioWeb = null
+  relogioMac = null
+  np.stop()
+}
+
+function iniciarNowPlaying() {
+  const userData = app.getPath('userData')
+  settings = createSettings({ file: path.join(userData, 'settings.json') })
+  store = createLyricsStore({ file: path.join(userData, 'lyrics-cache.json') })
+  tracker = createSessionTracker()
+
+  letras = createLyricsController({
+    fetch: buscar,
+    store,
+    log: (d) => console.warn('[lyrics]', JSON.stringify(d)),
+    onChange: (key, estado) => np && np.onLyricsChange(key, estado),
+  })
+
+  np = createNowPlaying({
+    tracker,
+    lyrics: letras,
+    store,
+    debug: DEBUG,
+    send: enviar,
+    // letra liga com a opção, ou com a skin que é só letra
+    settings: () => {
+      const c = cfg()
+      return { ...c, lyricsActive: c.showLyrics || c.skin === 'lyrics' }
+    },
+  })
+
+  smtc = createSmtcSupervisor({
+    command: comandoSidecar,
+    onEvent: (evt) => np.onSidecarEvent(evt),
+    onReset: () => np.onSidecarReset(),
+    onState: () => refreshTray(),
+    log: (d) => console.warn('[smtc]', JSON.stringify(d)),
   })
 }
 
-async function checarLetra() {
-  let atual = null
-  let detectouLocal = false
-  let falha = null
+/* --------------------------------------------------------------------
+ * Janela
+ * ------------------------------------------------------------------ */
 
-  /* A fonte local primeiro.
-   *
-   * Ela não precisa de autorização, não tem cota, não passa pela rede e —
-   * o que motivou tudo isto — enxerga o aplicativo de desktop, que é
-   * justamente o que o Spotify Connect costuma não publicar. A API fica
-   * para o resto: Linux, ou o Spotify tocando em outro aparelho. */
-  try {
-    atual = await desktop.nowPlaying()
-    detectouLocal = Boolean(atual && atual.track)
-  } catch { /* sem fonte local: segue para a API */ }
-
-  if (!atual) {
-    try {
-      atual = await spotify.nowPlaying()
-    } catch (e) {
-      falha = String((e && e.message) || e)
-    }
-  }
-
-  const showConnect = mostrarConectar(detectouLocal)
-
-  if (!atual || !atual.track) {
-    ultimaLeitura = null
-    letras.stop()
-    // conectado e mesmo assim sem resposta é a API que caiu; o resto é
-    // silêncio comum. O motivo técnico vai para o log, não para a tela
-    const caiu = !atual && spotify.connected()
-    if (caiu) console.warn('[now-playing]', falha || desktop.motivo() || 'sem resposta')
-    enviarLetra({
-      status: caiu ? 'source-error' : 'idle',
-      debug: DEBUG ? (falha || desktop.motivo() || null) : null,
-      showConnect,
-    })
-    return INTERVALO_PARADO
-  }
-
-  ultimaLeitura = {
-    track: atual.track,
-    fonte: atual.fonte || 'api',
-    progressMs: atual.progressMs,
-    at: atual.at,
-    playing: atual.playing,
-    showConnect,
-  }
-  enviarLeitura(ultimaLeitura, letras.track(atual.track))
-
-  return atual.playing ? INTERVALO_TOCANDO : INTERVALO_PARADO
+function skinAtual() {
+  return SKINS[cfg().skin] || SKINS.orb
 }
 
-function ligarLetra() {
-  if (relogioLetra) return
-  const rodar = async () => {
-    const espera = await checarLetra()
-    if (relogioLetra) relogioLetra = setTimeout(rodar, espera)
-  }
-  relogioLetra = setTimeout(rodar, 0)
-}
-
-function desligarLetra() {
-  if (relogioLetra) clearTimeout(relogioLetra)
-  relogioLetra = null
-  ultimaLeitura = null
-  letras.stop()
-  // o leitor local do Windows é um processo de verdade: fechar a pele tem
-  // que fechar ele junto, senão sobra um PowerShell rodando à toa
-  desktop.parar()
+/** Largura e altura que a janela deve ter agora. */
+function alvoTamanho() {
+  const s = skinAtual().size
+  const k = SIZES[ui.size].scale
+  const width = Math.round(s.width * k)
+  const base = Math.round(s.height * k)
+  const height = ui.fixedHeight > 0
+    ? Math.max(40, Math.round(ui.fixedHeight))
+    : base + Math.max(0, Math.round(ui.extraHeight))
+  return { width, height }
 }
 
 /** Canto inferior direito do monitor onde o cursor está. */
 function cornerPosition() {
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const { x, y, width, height } = display.workArea
-  const { width: w, height: h } = SIZES[ui.size]
+  const { width: w, height: h } = alvoTamanho()
   return {
     x: Math.round(x + width - w - MARGIN),
     y: Math.round(y + height - h - MARGIN),
   }
 }
 
-/**
- * Troca o tamanho ancorando o canto inferior direito.
- *
- * Ancorar importa: o orbe mora num canto da tela, e crescer a partir do
- * canto superior esquerdo empurraria a janela para fora dele.
- */
-function applySize(name) {
-  if (!SIZES[name]) return
-  ui.size = name
-  refreshTray()
-  if (!win) return
-
-  const { width, height } = SIZES[name]
-  const b = win.getBounds()
-  const right = b.x + b.width
-  const bottom = b.y + b.height
-
-  win.setBounds({ x: right - width, y: bottom - height, width, height })
-}
+let animacao = null
 
 /**
- * Altura sob medida, para quando o orbe é desligado e sobra só a tira.
+ * Leva a janela ao tamanho-alvo, ancorada no canto inferior direito.
  *
- * Quem mede é o renderer: a moldura encolhe por media query, então a
- * altura do conteúdo depende da largura de um jeito que só o CSS sabe.
- * Zero devolve a janela à altura cheia do tamanho escolhido.
- *
- * Ancorado embaixo, como a troca de tamanho — a tira fica onde a base do
- * orbe estava, em vez de saltar para o topo.
+ * Ancorar importa: a skin mora num canto da tela, e crescer a partir do
+ * canto superior esquerdo empurraria a janela para fora dele. Com `ms`, o
+ * caminho é animado (troca de skin); sem, é imediato.
  */
-function applyHeight(px) {
-  if (!win) return
-  const target = px > 0
-    ? Math.max(40, Math.round(px))
-    : SIZES[ui.size].height
+function applyBounds(ms = 0) {
+  if (!win || win.isDestroyed()) return
+  if (animacao) { clearInterval(animacao); animacao = null }
 
-  const b = win.getBounds()
-  if (b.height === target) return
-  win.setBounds({ x: b.x, y: b.y + b.height - target, width: b.width, height: target })
+  const { width, height } = alvoTamanho()
+  const de = win.getBounds()
+  const right = de.x + de.width
+  const bottom = de.y + de.height
+  if (de.width === width && de.height === height) return
+
+  if (!ms) {
+    win.setBounds({ x: right - width, y: bottom - height, width, height })
+    return
+  }
+
+  const t0 = Date.now()
+  animacao = setInterval(() => {
+    if (!win || win.isDestroyed()) { clearInterval(animacao); animacao = null; return }
+    const p = Math.min(1, (Date.now() - t0) / ms)
+    const e = 1 - Math.pow(1 - p, 3)
+    const w = Math.round(de.width + (width - de.width) * e)
+    const h = Math.round(de.height + (height - de.height) * e)
+    win.setBounds({ x: right - w, y: bottom - h, width: w, height: h })
+    if (p >= 1) { clearInterval(animacao); animacao = null }
+  }, 16)
 }
 
 function createWindow() {
   const { x, y } = cornerPosition()
-  const { width, height } = SIZES[ui.size]
+  const { width, height } = alvoTamanho()
 
   win = new BrowserWindow({
+    title: 'Noise',
     width,
     height,
     x,
@@ -270,6 +336,13 @@ function createWindow() {
     win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
   }
 
+  // o renderer pode ter recarregado: manda de novo tudo que ele precisa
+  win.webContents.on('did-finish-load', () => {
+    enviar('settings:update', cfg())
+    enviar('np:update', np.current())
+    enviar('lyrics:update', np.currentLyrics())
+  })
+
   win.on('closed', () => { win = null })
 }
 
@@ -298,6 +371,23 @@ function installDisplayMediaHandler() {
   )
 }
 
+/* --------------------------------------------------------------------
+ * Click-through.
+ *
+ * Duas origens: o Ghost (o usuário pediu que tudo atravesse) e o
+ * hit-test do CD Case (só o vazio ao redor do estojo atravessa). O Ghost
+ * ganha sempre. `forward` mantém os movimentos do mouse chegando ao
+ * renderer — é assim que o hit-test percebe o cursor voltando ao estojo.
+ * ------------------------------------------------------------------ */
+
+let sobreOpaco = true
+
+function aplicarCliques() {
+  if (!win || win.isDestroyed()) return
+  const ignorar = ui.ghost || !sobreOpaco
+  win.setIgnoreMouseEvents(ignorar, { forward: true })
+}
+
 /** Manda o renderer executar a ação; ele continua sendo a fonte da verdade. */
 function command(name) {
   if (!win) return
@@ -305,52 +395,154 @@ function command(name) {
   win.webContents.send('tray:command', name)
 }
 
-/**
- * O menu carrega as mesmas ações da barra de botões.
- *
- * Isso não é conveniência: com o Ghost ligado a janela ignora o mouse, e o
- * tray vira o único jeito de desligar.
- */
+/* --------------------------------------------------------------------
+ * Tray: as ações da barra de botões e as configurações.
+ * ------------------------------------------------------------------ */
+
+const ESTADO_SMTC = {
+  off: 'System media: off',
+  starting: 'System media: starting…',
+  running: 'System media: on',
+  restarting: 'System media: restarting…',
+  unsupported: 'System media: needs Windows 10 1809 or later',
+  missing: 'System media: sidecar not built (npm run sidecar:build)',
+  unavailable: 'System media: Windows only',
+}
+
+const ROTULO_FONTE = {
+  auto: 'Automatic',
+  smtc: 'System media only',
+  'spotify-web': 'Spotify Web only',
+}
+
+const ROTULO_QUALIDADE = { auto: 'Automatic', high: 'High', medium: 'Medium', low: 'Low' }
+
+function menuNowPlaying() {
+  const c = cfg()
+  const apps = np.apps()
+  const fixado = c.pinnedApp ? appKey(c.pinnedApp) : null
+  const ignorados = new Set((c.ignoredApps || []).map(appKey))
+
+  // os ignorados continuam no menu mesmo sem tocar, senão não haveria
+  // como tirá-los da lista
+  const todos = new Map(apps.map((a) => [a.key, a]))
+  for (const app of c.ignoredApps || []) {
+    if (!todos.has(appKey(app))) todos.set(appKey(app), { key: appKey(app), label: app, app })
+  }
+  if (c.pinnedApp && !todos.has(fixado)) todos.set(fixado, { key: fixado, label: c.pinnedApp, app: c.pinnedApp })
+
+  const atual = np.current()
+
+  return [
+    { label: ESTADO_SMTC[smtc.state()] || ESTADO_SMTC.off, enabled: false },
+    { type: 'separator' },
+    {
+      label: 'Show lyrics',
+      type: 'checkbox',
+      checked: c.showLyrics,
+      click: () => aplicarConfig({ showLyrics: !c.showLyrics }),
+    },
+    {
+      label: 'Visible lines',
+      submenu: [1, 3, 5].map((n) => ({
+        label: String(n),
+        type: 'radio',
+        checked: c.visibleLines === n,
+        click: () => aplicarConfig({ visibleLines: n }),
+      })),
+    },
+    {
+      label: 'Lyrics offset',
+      enabled: Boolean(atual),
+      submenu: [
+        { label: 'Earlier  ( [ )', click: () => command('lyrics:offset:-250') },
+        { label: 'Later  ( ] )', click: () => command('lyrics:offset:250') },
+        { label: 'Reset', click: () => command('lyrics:offset:reset') },
+      ],
+    },
+    { type: 'separator' },
+    {
+      label: 'Preferred source',
+      submenu: Object.entries(ROTULO_FONTE).map(([id, label]) => ({
+        label,
+        type: 'radio',
+        checked: c.preferredSource === id,
+        click: () => aplicarConfig({ preferredSource: id }),
+      })),
+    },
+    {
+      label: 'Pin source app',
+      submenu: [
+        { label: 'None', type: 'radio', checked: !fixado, click: () => aplicarConfig({ pinnedApp: null }) },
+        ...[...todos.values()].map((a) => ({
+          label: a.label,
+          type: 'radio',
+          checked: fixado === a.key,
+          click: () => aplicarConfig({ pinnedApp: a.app }),
+        })),
+      ],
+    },
+    {
+      label: 'Ignore apps',
+      enabled: todos.size > 0,
+      submenu: todos.size
+        ? [...todos.values()].map((a) => ({
+            label: a.label,
+            type: 'checkbox',
+            checked: ignorados.has(a.key),
+            click: () => {
+              const lista = (c.ignoredApps || []).filter((x) => appKey(x) !== a.key)
+              if (!ignorados.has(a.key)) lista.push(a.app)
+              aplicarConfig({ ignoredApps: lista })
+            },
+          }))
+        : [{ label: 'Nothing playing yet', enabled: false }],
+    },
+    { type: 'separator' },
+    // a integração Web é reserva e complemento (outro aparelho, Linux):
+    // sem Client ID ela está desligada e o item só diz isso
+    spotify.connected()
+      ? { label: falhaWeb ? 'Spotify Web: not answering' : 'Spotify Web: connected', enabled: false }
+      : spotify.clientId()
+        ? { label: 'Connect Spotify Web…', click: () => command('spotify:connect') }
+        : { label: 'Spotify Web: off (no Client ID)', enabled: false },
+  ]
+}
+
 function trayMenu() {
+  const c = cfg()
   return Menu.buildFromTemplate([
     {
       label: ui.listening ? 'Stop' : 'Listen to system audio',
       click: () => command(ui.listening ? 'stop' : 'listen'),
     },
     { type: 'separator' },
-    {
-      label: 'Pin',
-      type: 'checkbox',
-      checked: ui.pinned,
-      click: () => command('toggle-pin'),
-    },
-    {
-      label: 'Ghost',
-      type: 'checkbox',
-      checked: ui.ghost,
-      click: () => command('toggle-ghost'),
-    },
-    {
-      label: 'Spectrum',
-      type: 'checkbox',
-      checked: ui.spectrum,
-      click: () => command('toggle-spectrum'),
-    },
-    {
-      label: 'Mesh',
-      type: 'checkbox',
-      checked: ui.mesh,
-      click: () => command('toggle-mesh'),
-    },
+    { label: 'Pin', type: 'checkbox', checked: ui.pinned, click: () => command('toggle-pin') },
+    { label: 'Ghost', type: 'checkbox', checked: ui.ghost, click: () => command('toggle-ghost') },
+    { label: 'Spectrum', type: 'checkbox', checked: ui.spectrum, click: () => command('toggle-spectrum') },
+    { label: 'Mesh', type: 'checkbox', checked: ui.mesh, click: () => command('toggle-mesh') },
     { type: 'separator' },
     {
       label: 'Skin',
-      submenu: Object.entries(SKINS).map(([name, label]) => ({
-        label,
-        type: 'radio',
-        checked: ui.skin === name,
-        click: () => command(`skin:${name}`),
-      })),
+      submenu: [
+        ...Object.entries(SKINS).map(([id, s]) => ({
+          label: s.name,
+          type: 'radio',
+          checked: c.skin === id,
+          click: () => aplicarConfig({ skin: id }),
+        })),
+        { type: 'separator' },
+        {
+          label: 'Orb style',
+          enabled: c.skin === 'orb',
+          submenu: [['wire', 'Wireframe'], ['hexcore', 'Hexcore'], ['sigil', 'Sigil  (chrome)']].map(([id, label]) => ({
+            label,
+            type: 'radio',
+            checked: c.orbStyle === id,
+            click: () => aplicarConfig({ orbStyle: id }),
+          })),
+        },
+      ],
     },
     {
       label: 'Theme',
@@ -363,27 +555,26 @@ function trayMenu() {
     },
     {
       label: 'Size',
-      submenu: Object.entries(SIZES).map(([name, { label, width, height }]) => ({
-        label: `${label}  ${width}×${height}`,
+      submenu: Object.entries(SIZES).map(([name, { label, scale }]) => {
+        const s = skinAtual().size
+        return {
+          label: `${label}  ${Math.round(s.width * scale)}×${Math.round(s.height * scale)}`,
+          type: 'radio',
+          checked: ui.size === name,
+          click: () => { ui.size = name; applyBounds(200); refreshTray() },
+        }
+      }),
+    },
+    {
+      label: 'Graphics quality',
+      submenu: Object.entries(ROTULO_QUALIDADE).map(([id, label]) => ({
+        label,
         type: 'radio',
-        checked: ui.size === name,
-        click: () => applySize(name),
+        checked: c.quality === id,
+        click: () => aplicarConfig({ quality: id }),
       })),
     },
-    { type: 'separator' },
-    {
-      // a integração Web é reserva da fonte local (Linux, outro aparelho):
-      // sem Client ID ela está desligada e o item só diz isso
-      label: 'Sources',
-      submenu: [
-        { label: 'Spotify desktop (local)', type: 'checkbox', checked: desktop.disponivel(), enabled: false },
-        spotify.connected()
-          ? { label: 'Spotify Web: connected', enabled: false }
-          : spotify.clientId()
-            ? { label: 'Connect Spotify Web…', click: () => command('spotify:connect') }
-            : { label: 'Spotify Web: off (no Client ID)', enabled: false },
-      ],
-    },
+    { label: 'Now playing', submenu: menuNowPlaying() },
     { type: 'separator' },
     { label: 'Show', click: () => { win ? win.show() : createWindow() } },
     { label: 'Hide', click: () => win && win.hide() },
@@ -400,14 +591,20 @@ function trayMenu() {
   ])
 }
 
+// o menu é refeito a cada mudança de sessão; junta rajadas
+let menuPendente = null
 function refreshTray() {
-  if (tray) tray.setContextMenu(trayMenu())
+  if (!tray || menuPendente) return
+  menuPendente = setTimeout(() => {
+    menuPendente = null
+    if (tray) tray.setContextMenu(trayMenu())
+  }, 50)
 }
 
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, 'tray.png'))
   tray = new Tray(icon)
-  tray.setToolTip('Ruido')
+  tray.setToolTip('Noise')
   refreshTray()
   tray.on('click', () => {
     if (!win) return createWindow()
@@ -415,13 +612,22 @@ function createTray() {
   })
 }
 
-// ---- IPC ----
+/* --------------------------------------------------------------------
+ * IPC
+ * ------------------------------------------------------------------ */
 
 ipcMain.handle('window:set-click-through', (_e, enabled) => {
-  if (!win) return false
-  // forward mantém o hover funcionando para reativar pelo tray
-  win.setIgnoreMouseEvents(Boolean(enabled), { forward: true })
-  return Boolean(enabled)
+  ui.ghost = Boolean(enabled)
+  aplicarCliques()
+  return ui.ghost
+})
+
+// CD Case: o cursor está sobre o estojo (ou sobre um controle)?
+ipcMain.on('window:hit-test', (_e, over) => {
+  const v = Boolean(over)
+  if (v === sobreOpaco) return
+  sobreOpaco = v
+  aplicarCliques()
 })
 
 ipcMain.handle('window:set-always-on-top', (_e, enabled) => {
@@ -436,18 +642,29 @@ ipcMain.handle('platform', () => process.platform)
 
 // o renderer avisa o que mudou; o menu do tray reflete
 ipcMain.on('ui:state', (_e, state) => {
-  Object.assign(ui, state)
+  const { skin, ...resto } = state || {}
+  Object.assign(ui, resto)
   refreshTray()
-  // o loop só roda enquanto a pele de letra está à vista: sem isso o app
-  // ficaria consultando o Spotify de minuto a minuto sem ninguém olhando
-  if (ui.skin === 'lyrics' && ui.mesh) ligarLetra()
-  else desligarLetra()
 })
+
+ipcMain.handle('settings:get', () => cfg())
+ipcMain.handle('settings:set', (_e, parcial) => aplicarConfig(parcial || {}))
+ipcMain.handle('skin:set', (_e, id) => (SKINS[id] ? aplicarConfig({ skin: id }).skin : cfg().skin))
+
+ipcMain.handle('lyrics:offset', (_e, { trackKey, offsetMs } = {}) => {
+  if (!trackKey) return 0
+  return np.setOffset(trackKey, Number(offsetMs) || 0)
+})
+
+ipcMain.handle('np:pin-source', (_e, appId) => aplicarConfig({ pinnedApp: appId || null }).pinnedApp)
+
+// "Try again": esquece o cache negativo da faixa e recomeça a sequência
+ipcMain.handle('lyrics:retry', () => { letras.retry() })
 
 ipcMain.handle('spotify:connect', async () => {
   try {
     await spotify.authorize()
-    if (ui.skin === 'lyrics') { desligarLetra(); ligarLetra() }
+    ligarFontes()
     refreshTray()
     return { ok: true }
   } catch (e) {
@@ -455,23 +672,40 @@ ipcMain.handle('spotify:connect', async () => {
   }
 })
 
-// "Try again": esquece o cache negativo da faixa e recomeça a sequência
-ipcMain.handle('lyrics:retry', () => { letras.retry() })
-
 ipcMain.handle('spotify:status', () => ({
   connected: spotify.connected(),
   temClientId: Boolean(spotify.clientId()),
   redirect: spotify.REDIRECT,
 }))
 
-ipcMain.on('ui:height', (_e, px) => applyHeight(px))
+// a faixa de letra embaixo da skin: a janela cresce para ela em vez de
+// espremer a skin
+ipcMain.on('ui:extra-height', (_e, px) => {
+  const v = Math.max(0, Math.round(Number(px) || 0))
+  if (v === ui.extraHeight) return
+  ui.extraHeight = v
+  applyBounds(150)
+})
 
-// ---- lifecycle ----
+// skin desligada: sobra só a tira, e a janela encolhe para ela
+ipcMain.on('ui:height', (_e, px) => {
+  ui.fixedHeight = Math.max(0, Math.round(Number(px) || 0))
+  applyBounds()
+})
+
+/* --------------------------------------------------------------------
+ * Ciclo de vida
+ * ------------------------------------------------------------------ */
+
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID)
 
 app.whenReady().then(() => {
+  migrarUserData()
+  iniciarNowPlaying()
   installDisplayMediaHandler()
   createWindow()
   createTray()
+  ligarFontes()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -481,6 +715,9 @@ app.whenReady().then(() => {
 // fica vivo na bandeja mesmo sem janela
 app.on('window-all-closed', (e) => { e.preventDefault?.() })
 
-// o leitor local é um processo filho: sair sem matá-lo deixaria um
-// PowerShell órfão imprimindo em ninguém
-app.on('before-quit', () => desktop.parar())
+// o sidecar é um processo filho: sair sem matá-lo deixaria um órfão
+// imprimindo para ninguém (ele também sai sozinho ao perder o stdin)
+app.on('before-quit', () => {
+  if (smtc) desligarFontes()
+  if (store) store.flush()
+})

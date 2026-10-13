@@ -7,7 +7,8 @@
  * entrega só um trecho da letra e proíbe exibição sincronizada.
  *
  * Aqui fica só a parte pura — ler LRC e escolher o candidato certo. A
- * conversa com o LRCLIB, com retry e cache, mora em lyricsClient.js.
+ * conversa com o LRCLIB, com retry e cache, mora em lyricsClient.js; o
+ * cache em disco, em lyricsStore.js.
  */
 
 /**
@@ -42,10 +43,10 @@ function parseLrc(texto) {
     if (marcas.length === 0) continue
 
     const texto1 = bruta.replace(carimbo, '').trim()
-    for (const t of marcas) linhas.push({ t, text: texto1 })
+    for (const tMs of marcas) linhas.push({ tMs, text: texto1 })
   }
 
-  linhas.sort((a, b) => a.t - b.t)
+  linhas.sort((a, b) => a.tMs - b.tMs)
   return linhas
 }
 
@@ -56,83 +57,124 @@ function parseLrc(texto) {
  * remaster, edição de aniversário, "feat." posto no título em vez do
  * campo de artista. Nada disso muda a letra, então tudo cai fora antes de
  * comparar; ficasse, a busca erraria por causa de um "- 2011 Remaster".
+ * Depois, minúsculas, sem acento e sem pontuação, como pede a spec.
  */
 function normalise(s) {
   return (s || '')
+    .normalize('NFD')
+    .replace(/\p{M}+/gu, '')
     .toLowerCase()
-    .replace(/\((?:feat|ft|with)\.?[^)]*\)/g, ' ')
+    .replace(/\((?:feat|ft|with|part)\.?[^)]*\)/g, ' ')
     .replace(/[-–—]\s*(?:\d{4}\s*)?(?:remaster|remastered|radio edit|single version|album version|mono|stereo|live|deluxe|bonus)[^-–—]*$/g, ' ')
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
 }
 
-/** Distância de edição, para tolerar diferença de grafia entre catálogos. */
-function distancia(a, b) {
-  if (a === b) return 0
-  const m = a.length
-  const n = b.length
-  if (m === 0 || n === 0) return Math.max(m, n)
+/**
+ * Jaro-Winkler: 1 é igual, 0 é nada em comum.
+ *
+ * Escolhido no lugar da distância de edição porque premia o começo igual —
+ * e é no começo que dois catálogos concordam; a diferença costuma estar
+ * no rabo ("Get Lucky" e "Get Lucky (Radio Edit)").
+ */
+function jaroWinkler(a, b) {
+  if (a === b) return a ? 1 : 0
+  if (!a || !b) return 0
 
-  let ant = Array.from({ length: n + 1 }, (_, j) => j)
-  for (let i = 1; i <= m; i++) {
-    const cur = [i]
-    for (let j = 1; j <= n; j++) {
-      cur[j] = Math.min(
-        ant[j] + 1,
-        cur[j - 1] + 1,
-        ant[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
-      )
+  const janela = Math.max(0, Math.floor(Math.max(a.length, b.length) / 2) - 1)
+  const casouA = new Array(a.length).fill(false)
+  const casouB = new Array(b.length).fill(false)
+
+  let m = 0
+  for (let i = 0; i < a.length; i++) {
+    const de = Math.max(0, i - janela)
+    const ate = Math.min(b.length - 1, i + janela)
+    for (let j = de; j <= ate; j++) {
+      if (casouB[j] || a[i] !== b[j]) continue
+      casouA[i] = casouB[j] = true
+      m++
+      break
     }
-    ant = cur
   }
-  return ant[n]
+  if (m === 0) return 0
+
+  let trocas = 0
+  let k = 0
+  for (let i = 0; i < a.length; i++) {
+    if (!casouA[i]) continue
+    while (!casouB[k]) k++
+    if (a[i] !== b[k]) trocas++
+    k++
+  }
+
+  const jaro = (m / a.length + m / b.length + (m - trocas / 2) / m) / 3
+  let prefixo = 0
+  while (prefixo < 4 && a[prefixo] === b[prefixo]) prefixo++
+  return jaro + prefixo * 0.1 * (1 - jaro)
 }
 
 function parecido(a, b) {
-  const na = normalise(a)
-  const nb = normalise(b)
-  if (!na || !nb) return 0
-  const d = distancia(na, nb)
-  return 1 - d / Math.max(na.length, nb.length)
+  return jaroWinkler(normalise(a), normalise(b))
 }
 
 /**
- * Escolhe o melhor candidato de uma busca.
+ * Artista contra artista, tolerando lista.
  *
- * A duração é o critério mais forte, e de longe: título e artista variam
- * de grafia entre catálogos, mas a mesma gravação dura o mesmo tempo nos
- * dois. Um resultado que erra a duração por mais de cinco segundos é outra
- * gravação — ao vivo, versão estendida, edição de rádio — e a letra
- * sincronizada dela não serve, mesmo que o título bata exatamente.
+ * "Daft Punk, Pharrell Williams" de um lado e "Daft Punk" do outro é o
+ * mesmo artista para a letra. Vale a melhor comparação entre a lista
+ * inteira e cada nome dela.
+ */
+function parecidoArtista(a, b) {
+  const nomes = (s) => [s, ...String(s || '').split(/\s*(?:,|&|;|\/|\bfeat\.?|\bft\.?|\bx\b|\be\b|\band\b)\s*/i)]
+    .map((n) => (n || '').trim())
+    .filter(Boolean)
+  let melhor = 0
+  for (const x of nomes(a)) for (const y of nomes(b)) melhor = Math.max(melhor, parecido(x, y))
+  return melhor
+}
+
+const LIMIAR = 0.85
+
+/**
+ * Escolhe o melhor candidato de uma busca no LRCLIB.
  *
- * Só depois desse corte é que a semelhança de texto desempata.
+ * A duração corta primeiro: título e artista variam de grafia entre
+ * catálogos, mas a mesma gravação dura o mesmo tempo nos dois. Mais de
+ * 5 s de diferença é outra gravação — ao vivo, versão estendida — e a
+ * letra sincronizada dela não serve, mesmo com o título idêntico. Até
+ * 2 s é casamento forte; até 5 s, aceitável.
+ *
+ * Título e artista precisam passar de 0.85 em Jaro-Winkler, cada um.
+ *
+ * Ordem: faixa de duração (forte antes de aceitável), depois quem tem
+ * letra sincronizada (o desempate da spec), depois a semelhança.
+ *
+ * Sem duração do lado de cá — app que não publica linha do tempo — o corte
+ * de duração não tem como acontecer e só a semelhança decide.
  */
 function pickBest(resultados, alvo) {
   if (!Array.isArray(resultados)) return null
-
-  // a fonte local nem sempre sabe a duração — o SMTC do Windows só a
-  // publica se o aplicativo preencheu a linha do tempo. Sem ela o filtro
-  // de duração reprovaria todo mundo, então ele sai e a exigência de
-  // semelhança sobe para compensar o critério que se perdeu
   const temDuracao = Number(alvo.durationMs) > 0
 
-  const pontuados = resultados
-    .filter((r) => r && r.syncedLyrics)
-    .map((r) => {
-      const dur = Math.abs((r.duration || 0) * 1000 - alvo.durationMs) / 1000
-      return {
-        r,
-        dur,
-        score: parecido(r.trackName, alvo.title) * 0.6
-             + parecido(r.artistName, alvo.artist) * 0.4,
-      }
-    })
-    .filter((p) => !temDuracao || p.dur <= 5)
-    .sort((a, b) => (b.score - a.score) || (a.dur - b.dur))
+  const pontuados = []
+  for (const r of resultados) {
+    if (!r || !(r.syncedLyrics || r.plainLyrics || r.instrumental)) continue
+    const titulo = parecido(r.trackName, alvo.title)
+    const artista = parecidoArtista(r.artistName, alvo.artist)
+    if (titulo < LIMIAR || artista < LIMIAR) continue
 
-  const melhor = pontuados[0]
-  return melhor && melhor.score > (temDuracao ? 0.55 : 0.85) ? melhor.r : null
+    let faixa = 0
+    if (temDuracao) {
+      const dif = Math.abs((Number(r.duration) || 0) * 1000 - alvo.durationMs) / 1000
+      if (dif > 5) continue
+      faixa = dif <= 2 ? 2 : 1
+    }
+    pontuados.push({ r, faixa, sync: r.syncedLyrics ? 1 : 0, sim: (titulo + artista) / 2 })
+  }
+
+  pontuados.sort((a, b) => (b.faixa - a.faixa) || (b.sync - a.sync) || (b.sim - a.sim))
+  return pontuados.length ? pontuados[0].r : null
 }
 
-module.exports = { parseLrc, normalise, parecido, pickBest }
+module.exports = { parseLrc, normalise, jaroWinkler, parecido, parecidoArtista, pickBest }

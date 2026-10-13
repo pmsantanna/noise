@@ -10,6 +10,7 @@ const {
   RODADA_SILENCIOSA_MS,
   CACHE_NEGATIVO_MS,
 } = require('../electron/lyricsClient')
+const { createLyricsStore } = require('../electron/lyricsStore')
 
 /* --------------------------------------------------------------------
  * dublês
@@ -52,18 +53,26 @@ async function ate(cond, voltas = 200) {
   assert.ok(cond(), 'condição não chegou')
 }
 
+/** `ready` vira o tipo da letra, para os testes lerem uma palavra só. */
+function st(estado) {
+  return estado.status === 'ready' ? estado.lyrics.kind : estado.status
+}
+
 function controlador(fetch, extra = {}) {
   const eventos = []
   const relogio = relogioFalso()
   const timers = []
+  const { now, ...resto } = extra
   const c = createLyricsController({
     fetch,
+    store: createLyricsStore(now ? { now } : {}),
+    debounceMs: 0,
     sleep: relogio.sleep,
     random: () => 0.5,
-    onChange: (key, estado) => eventos.push({ key, status: estado.status, lines: estado.lines }),
+    onChange: (key, estado) => eventos.push({ key, status: st(estado), lyrics: estado.lyrics }),
     setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length },
     clearTimer: () => {},
-    ...extra,
+    ...resto,
   })
   return { c, eventos, timers, esperas: relogio.esperas }
 }
@@ -168,7 +177,7 @@ test('timeout de 8 s conta como transitório', async () => {
 test('User-Agent identifica o app', async () => {
   const { fetch, chamadas } = roteiro(resp(200, {}))
   await pedirComRetry('u', { fetch })
-  assert.match(chamadas[0].init.headers['User-Agent'], /^ruido\/.+github\.com\/pmsantanna\/noise/)
+  assert.match(chamadas[0].init.headers['User-Agent'], /^Noise\/.+github\.com\/pmsantanna\/noise/)
 })
 
 /* --------------------------------------------------------------------
@@ -182,8 +191,9 @@ test('503, 503, 200: a letra aparece sem passar por erro', async () => {
   assert.equal(c.track(FAIXA).status, 'loading')
   await ate(() => eventos.length > 0)
 
-  assert.deepEqual(eventos.map((e) => e.status), ['ready'])
-  assert.equal(eventos[0].lines.length, 2)
+  assert.deepEqual(eventos.map((e) => e.status), ['synced'])
+  assert.equal(eventos[0].lyrics.lines.length, 2)
+  assert.deepEqual(eventos[0].lyrics.lines[0], { tMs: 1000, text: 'primeira' })
   assert.equal(chamadas.length, 3)
   assert.deepEqual(esperas, [1000, 2000])
 })
@@ -207,7 +217,7 @@ test('503 em todas: unavailable depois de 5 tentativas, e uma rodada silenciosa 
   timers[0].fn()
   assert.equal(c.track(FAIXA).status, 'unavailable')
   await ate(() => eventos.length > 1)
-  assert.deepEqual(eventos.map((e) => e.status), ['unavailable', 'ready'])
+  assert.deepEqual(eventos.map((e) => e.status), ['unavailable', 'synced'])
   assert.equal(timers.length, 1, 'mais de uma rodada silenciosa')
 })
 
@@ -222,21 +232,21 @@ test('rodada silenciosa que falha de novo não agenda outra', async () => {
   assert.equal(timers.length, 1)
 })
 
-test('404: sem retry, not_found, e cache negativo de 24 h', async () => {
+test('404: sem retry, none, e cache negativo de 24 h', async () => {
   let t = 0
   const { fetch, chamadas } = roteiro(resp(404), resp(404))
   const { c, eventos, esperas } = controlador(fetch, { now: () => t })
 
   c.track(FAIXA)
   await ate(() => eventos.length > 0)
-  assert.deepEqual(eventos.map((e) => e.status), ['not_found'])
+  assert.deepEqual(eventos.map((e) => e.status), ['none'])
   assert.equal(chamadas.length, 2)          // /get e /search, uma vez cada
   assert.deepEqual(esperas, [])
 
   c.track(OUTRA); await ate(() => eventos.length > 1)
   t = CACHE_NEGATIVO_MS - 1
   const antes = chamadas.length
-  assert.equal(c.track(FAIXA).status, 'not_found')
+  assert.equal(st(c.track(FAIXA)), 'none')
   await tick()
   assert.equal(chamadas.length, antes, 'cache negativo voltou ao LRCLIB')
 
@@ -245,14 +255,14 @@ test('404: sem retry, not_found, e cache negativo de 24 h', async () => {
   assert.equal(c.track(FAIXA).status, 'loading', 'cache negativo não expirou')
 })
 
-test('400: não retenta e loga os parâmetros', async () => {
+test('400: não retenta, segue para a busca e loga os parâmetros', async () => {
   const logs = []
   const { fetch, chamadas } = roteiro(resp(400))
   const { c, eventos } = controlador(fetch, { log: (d) => logs.push(d) })
   c.track(FAIXA)
   await ate(() => eventos.length > 0)
-  assert.equal(chamadas.length, 1)
-  assert.equal(eventos[0].status, 'not_found')
+  assert.equal(chamadas.length, 2)          // /get 400 uma vez, /search 400 uma vez
+  assert.equal(eventos[0].status, 'none')
   assert.ok(logs.some((l) => l.final === 'fatal' && l.parametros && l.parametros.title === '505'))
 })
 
@@ -279,8 +289,8 @@ test('trocar de faixa durante os retries cancela e descarta a resposta atrasada'
   await tick(); await tick()
 
   assert.equal(eventos.length, 1)
-  assert.equal(eventos[0].status, 'ready')
-  assert.deepEqual(eventos[0].lines.map((l) => l.text), ['da outra'])
+  assert.equal(eventos[0].status, 'synced')
+  assert.deepEqual(eventos[0].lyrics.lines.map((l) => l.text), ['da outra'])
   assert.ok(!eventos[0].key.includes('505'))
 })
 
@@ -290,6 +300,7 @@ test('trocar de faixa aborta o pedido em voo e a espera do backoff', async () =>
   let abortouEspera = false
   const c = createLyricsController({
     fetch,
+    debounceMs: 0,
     random: () => 0.5,
     sleep: (ms, signal) => new Promise((_, rej) => signal.addEventListener('abort', () => {
       abortouEspera = true
@@ -316,8 +327,8 @@ test('repetir uma faixa já carregada não vai ao LRCLIB', async () => {
   const antes = chamadas.length
 
   const estado = c.track({ ...FAIXA, durationMs: FAIXA.durationMs + 300 })   // ruído de ms do SMTC
-  assert.equal(estado.status, 'ready')
-  assert.equal(estado.lines.length, 2)
+  assert.equal(st(estado), 'synced')
+  assert.equal(estado.lyrics.lines.length, 2)
   assert.equal(chamadas.length, antes)
 })
 
@@ -327,10 +338,10 @@ test('"Try again" limpa o cache negativo e recomeça em loading', async () => {
   const { c, eventos } = controlador(fetch)
 
   c.track(FAIXA); await ate(() => eventos.length === 1)
-  assert.equal(eventos[0].status, 'not_found')
+  assert.equal(eventos[0].status, 'none')
 
   achou = true
   assert.equal(c.retry().status, 'loading')
-  await ate(() => eventos.some((e) => e.status === 'ready'))
-  assert.deepEqual(eventos.map((e) => e.status), ['not_found', 'loading', 'ready'])
+  await ate(() => eventos.some((e) => e.status === 'synced'))
+  assert.deepEqual(eventos.map((e) => e.status), ['none', 'loading', 'synced'])
 })

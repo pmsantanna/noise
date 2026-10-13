@@ -103,7 +103,7 @@ function authorize() {
 
       try {
         await trocarCodigo(code, verifier, id)
-        responder('Pronto. Pode fechar esta aba e voltar ao Ruído.')
+        responder('Pronto. Pode fechar esta aba e voltar ao Noise.')
         servidor.close(); resolve(true)
       } catch (e) {
         // o motivo vai para a aba também: quem está olhando é esta página,
@@ -217,6 +217,11 @@ async function nowPlaying() {
   const item = d && d.item
   if (!item) return { playing: false, track: null }
 
+  // a menor capa que ainda passa de 64 px: o ícone da faixa é pequeno,
+  // e o encarte do CD Case aguenta bem 300 px
+  const capas = ((item.album && item.album.images) || []).slice().sort((a, b) => (a.width || 0) - (b.width || 0))
+  const capa = capas.find((i) => (i.width || 0) >= 256) || capas[capas.length - 1]
+
   return {
     playing: Boolean(d.is_playing),
     at: Date.now(),
@@ -227,6 +232,7 @@ async function nowPlaying() {
       artist: (item.artists || []).map((a) => a.name).join(', '),
       album: item.album && item.album.name,
       durationMs: item.duration_ms,
+      artworkUrl: capa ? capa.url : null,
     },
   }
 }
