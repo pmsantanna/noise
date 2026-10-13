@@ -21,10 +21,12 @@ float grao(vec2 p) {
  * a difração das trilhas.
  *
  * A difração é a parte que faz o CD ser um CD. As trilhas são círculos;
- * a cor depende do ângulo entre a vista e a tangente da trilha naquele
- * ponto, mais um termo do raio:
+ * a cor depende do ângulo entre a tangente da trilha e a direção da luz
+ * vista dali, mais um termo do raio (a fórmula da spec, com a bissetriz
+ * luz-olho no lugar da vista pura, para o arco-íris virar faixas e o
+ * resto do disco ficar com a cor da base):
  *
- *   hue = fract(dot(viewDir, tangenteRadial) * k + raio * k2)
+ *   hue = fract(dot(tangenteRadial, h) * k + raio * k2)
  *
  * Como as trilhas são simétricas em volta do centro, o arco-íris não gira
  * com o disco — fica parado em relação à luz, como num disco de verdade.
@@ -51,7 +53,7 @@ export function criarMaterialDisco(variante, D = CASE_DIMENSIONS) {
     iridescenceThicknessRange: [...variante.faixa],
     clearcoat: 0.6,
     clearcoatRoughness: 0.08,
-    envMapIntensity: 1.35,
+    envMapIntensity: variante.ambiente ?? 1.2,
   })
 
   m.onBeforeCompile = (shader) => {
@@ -81,14 +83,26 @@ ${ESPECTRO}`)
       .replace('#include <opaque_fragment>', `
 {
   vec3 olhar = normalize(vViewPosition);
-  float d = dot(olhar, normalize(vTrilha));
-  float hue = fract(d * 2.3 + vRaioDisco * 3.1);
-  vec3 arco = espectro(hue);
-
-  // só na área de dados, e mais forte onde a trilha corre de lado para a vista
+  vec3 trilha = normalize(vTrilha);
   float dados = smoothstep(uMiolo, uMiolo + 0.012, vRaioDisco) * (1.0 - smoothstep(uRaio - 0.008, uRaio, vRaioDisco));
-  float forca = pow(1.0 - abs(d), 3.0);
-  outgoingLight += arco * uHolo * dados * (0.18 + 0.82 * forca);
+
+  // Difração das trilhas: cada luz acende uma faixa onde a tangente da
+  // trilha fica perpendicular à bissetriz luz-olho — num disco de trilhas
+  // circulares, isso é um diâmetro, e a faixa fica parada enquanto o disco
+  // gira por baixo. Dentro da faixa a cor corre pelo espectro com o
+  // ângulo e com o raio.
+  vec3 arco = vec3(0.0);
+  for (int i = 0; i < 2; i++) {
+    vec3 luz = i == 0 ? normalize(vec3(-0.55, 0.75, 0.6)) : normalize(vec3(0.7, -0.45, 0.55));
+    vec3 h = normalize(luz + olhar);
+    float t = dot(trilha, h);
+    float faixa = exp(-t * t * 80.0);
+    float hue = fract(t * 2.6 + vRaioDisco * 2.2 + float(i) * 0.37);
+    arco += espectro(hue) * faixa;
+  }
+  // um véu fraco do arco-íris no disco todo, para não ficar morto fora das faixas
+  arco += espectro(fract(dot(olhar, trilha) * 1.7 + vRaioDisco * 3.0)) * 0.05;
+  outgoingLight += arco * uHolo * dados;
 
   // micro-brilho nas trilhas: grão preso ao disco, aceso pelos agudos
   float ang = atan(vPlano.y, vPlano.x);

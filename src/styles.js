@@ -271,9 +271,8 @@ body {
   position: absolute;
   left: 0; right: 0; bottom: 46px;
   text-align: center;
-  font-size: 8.5px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
   color: var(--ash);
   pointer-events: none;
   animation: np-aparece 0.6s ease;

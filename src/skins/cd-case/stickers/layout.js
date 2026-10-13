@@ -17,30 +17,42 @@ export function mulberry32(seed) {
  * unidades da cena). A etiqueta com o título é retangular.
  */
 export const ADESIVOS = [
-  { id: 'label', escala: 0.36, proporcao: 0.34 },
-  { id: 'noise', escala: 0.3 },
-  { id: 'onda', escala: 0.18 },
-  { id: 'raio', escala: 0.13 },
-  { id: 'fone', escala: 0.15 },
-  { id: 'fita', escala: 0.17 },
-  { id: 'coracao', escala: 0.1 },
-  { id: 'planeta', escala: 0.15 },
-  { id: 'estrela', escala: 0.07 },
-  { id: 'estrela', escala: 0.055 },
-  { id: 'estrela', escala: 0.045 },
+  { id: 'label', escala: 0.44, proporcao: 0.34 },
+  { id: 'noise', escala: 0.493 },
+  { id: 'bolha', escala: 0.348 },
+  { id: 'play', escala: 0.319 },
+  { id: 'monitor', escala: 0.290 },
+  { id: 'globo', escala: 0.246 },
+  { id: 'vinil', escala: 0.261 },
+  { id: 'onda', escala: 0.275 },
+  { id: 'fita', escala: 0.261 },
+  { id: 'orbe', escala: 0.232 },
+  { id: 'planeta', escala: 0.232 },
+  { id: 'fone', escala: 0.217 },
+  { id: 'xadrez', escala: 0.217 },
+  { id: 'notas', escala: 0.189 },
+  { id: 'raio', escala: 0.189 },
+  { id: 'coracao', escala: 0.160 },
+  { id: 'coracao', escala: 0.116 },
+  { id: 'estrela', escala: 0.116 },
+  { id: 'estrela', escala: 0.094 },
+  { id: 'estrela', escala: 0.080 },
+  { id: 'estrela', escala: 0.065 },
+  { id: 'estrela', escala: 0.058 },
 ]
 
 /**
  * Layout `{ id, angulo, raio, escala, rotacao }` sobre a área de dados.
  *
- * Amostragem com rejeição: cada adesivo tenta lugares até não encostar
- * demais nos que já foram postos. Os grandes vão primeiro — é mais fácil
+ * Amostragem com rejeição: cada adesivo tenta lugares até não se
+ * sobrepor demais aos que já foram postos — um disco cheio, como o de quem
+ * cola adesivo em tudo. Os grandes vão primeiro — é mais fácil
  * achar fresta para uma estrela do que para o wordmark.
  */
 export function gerarLayout(seed, D = CASE_DIMENSIONS) {
   const rnd = mulberry32(seed)
-  const min = D.disco.miolo + 0.06
-  const max = D.disco.raio - 0.07
+  const min = D.disco.miolo + 0.05
+  const max = D.disco.raio - 0.05
   const postos = []
 
   const ordem = [...ADESIVOS].sort((a, b) => b.escala - a.escala)
@@ -51,12 +63,14 @@ export function gerarLayout(seed, D = CASE_DIMENSIONS) {
       const angulo = rnd() * Math.PI * 2
       const x = Math.cos(angulo) * raio
       const y = Math.sin(angulo) * raio
-      const r = a.escala * 0.48
+      // o raio útil é menor que o lado: a borda branca pode encostar e até
+      // sobrepor um pouco a vizinha, como adesivos colados à mão
+      const r = a.escala * 0.4
       const folga = postos.reduce((m, p) => Math.min(m, Math.hypot(p.x - x, p.y - y) - p.r - r), Infinity)
       // o adesivo não pode sair do disco
       if (raio + r > D.disco.raio - 0.02) continue
       if (!melhor || folga > melhor.folga) melhor = { x, y, r, raio, angulo, folga }
-      if (folga > 0.01) break
+      if (folga > 0) break
     }
     postos.push(melhor)
     // etiqueta fica quase reta; o resto, solto

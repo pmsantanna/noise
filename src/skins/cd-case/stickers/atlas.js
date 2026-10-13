@@ -52,16 +52,28 @@ export function criarAtlas() {
     // a arte numa tela própria, menor que a célula: sobra margem para o papel
     const arte = tela(CELULA)
     const ca = arte.getContext('2d')
-    ca.translate(CELULA * 0.09, CELULA * 0.09)
-    ca.scale(0.82, 0.82)
+    ca.translate(CELULA * 0.065, CELULA * 0.065)
+    ca.scale(0.87, 0.87)
     d.desenhar(ca, CELULA)
 
-    const papel = silhuetaBranca(arte, CELULA * 0.028)
+    // brilho de plástico: uma luz de cima que some até o meio, presa à arte
+    const ga = ca.createLinearGradient(0, 0, 0, CELULA)
+    ga.addColorStop(0, 'rgba(255,255,255,0.42)')
+    ga.addColorStop(0.45, 'rgba(255,255,255,0.08)')
+    ga.addColorStop(0.5, 'rgba(255,255,255,0)')
+    ga.addColorStop(1, 'rgba(0,0,0,0.12)')
+    ca.setTransform(1, 0, 0, 1, 0, 0)
+    ca.globalCompositeOperation = 'source-atop'
+    ca.fillStyle = ga
+    ca.fillRect(0, 0, CELULA, CELULA)
+    ca.globalCompositeOperation = 'source-over'
+
+    const papel = silhuetaBranca(arte, CELULA * 0.038)
 
     cc.save()
-    cc.shadowColor = 'rgba(0, 0, 0, 0.35)'
-    cc.shadowBlur = 10
-    cc.shadowOffsetY = 5
+    cc.shadowColor = 'rgba(0, 0, 0, 0.45)'
+    cc.shadowBlur = 14
+    cc.shadowOffsetY = 7
     cc.drawImage(papel, cx, cy)
     cc.restore()
     cc.drawImage(arte, cx, cy)

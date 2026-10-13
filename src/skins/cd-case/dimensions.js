@@ -31,7 +31,7 @@ export const CASE_DIMENSIONS = {
   },
 
   hub: {
-    raio: 0.115,
+    raio: 0.2,
     altura: 0.012,
     dentes: 12,
   },
@@ -50,6 +50,19 @@ export const CASE_DIMENSIONS = {
   },
 
   encarte: { largura: 1.3, altura: 1.17 },
+
+  // o miolo da bandeja: a moldura interna com entalhes que segura o
+  // encarte e dá ao estojo aquelas linhas paralelas todas
+  interno: {
+    recuo: 0.062,         // da borda de fora até a moldura interna
+    largura: 0.022,       // espessura da moldura interna
+    altura: 0.03,
+    entalheTopo: 0.24,    // vão no meio de cima e de baixo (o dedo entra ali)
+    entalheLado: 0.18,    // vão no meio da direita
+    trava: { largura: 0.07, altura: 0.25, x: 0.035 },  // trava retangular da lombada
+    abasDisco: 4,         // abas que encostam na borda do disco
+  },
+  bisel: 0.006,           // raio das quinas extrudadas: é ele que pega a luz
 
   aberturaGraus: 105,
 }

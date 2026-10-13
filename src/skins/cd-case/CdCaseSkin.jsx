@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { ContactShadows, Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
+import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
 
 import { CASE_DIMENSIONS, camadas } from './dimensions'
 import { VARIANTES } from './variants'
-import { geometriaBandeja } from './geometry/tray'
+import { geometriaBandeja, geometriaFundo } from './geometry/tray'
 import { geometriaTampa, geometriaDobradica } from './geometry/lid'
 import { geometriaHub } from './geometry/hub'
 import { geometriaDisco, geometriaMiolo } from './geometry/disc'
@@ -16,7 +16,7 @@ import { criarEtiqueta } from './stickers/label'
 import { gerarLayout, SEMENTE_PADRAO } from './stickers/layout'
 import { geometriaAdesivo, criarMaterialAdesivos, criarMaterialEtiqueta } from './stickers/meshes'
 import { useLidToggle } from './interaction/useLidToggle'
-import { useCaseDrag } from './interaction/useCaseDrag'
+import { useCaseDrag, POSE } from './interaction/useCaseDrag'
 import { useHitTest } from './interaction/useHitTest'
 import { corDominante } from './color'
 import DiscBar from './DiscBar'
@@ -34,7 +34,7 @@ const TROCA_SAI = 0.28
 const TROCA_ENTRA = 0.34
 
 const NIVEIS = ['low', 'medium', 'high']
-const DPR = { low: [1, 1], medium: [1, 1.25], high: [1, 1.5] }
+const DPR = { low: [1, 1], medium: [1, 1.5], high: [1, 2] }
 const AMBIENTE = { low: 64, medium: 128, high: 256 }
 
 /* --------------------------------------------------------------------
@@ -45,6 +45,10 @@ const AMBIENTE = { low: 64, medium: 128, high: 256 }
  * brilho típico de estojo de CD — e o arco claro que corre pelo disco.
  * ------------------------------------------------------------------ */
 function Luz({ qualidade }) {
+  /* Ordem de desenho dos transparentes, que não escrevem profundidade e
+   * por isso pintam na ordem em que chegam: sombra, fundo fosco, hub,
+   * miolo e paredes, e por fim a tampa. Com o fundo depois do hub, o véu
+   * claro dele apagava os anéis. */
   return (
     <>
       <Environment resolution={AMBIENTE[qualidade]} frames={1}>
@@ -71,11 +75,13 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
   const discoGrupo = useRef()
   const tampaMesh = useRef()
   const bandejaMesh = useRef()
+  const paredesMesh = useRef()
   const discoMesh = useRef()
 
   /* geometria: criada uma vez, liberada no desmonte */
   const geo = useMemo(() => ({
     bandeja: geometriaBandeja(D),
+    fundo: geometriaFundo(D),
     tampa: geometriaTampa(D),
     dobradica: geometriaDobradica(D),
     hub: geometriaHub(D),
@@ -89,13 +95,15 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
   const riscos = useMemo(() => texturaRiscos(), [])
   useEffect(() => () => riscos.dispose(), [riscos])
   const plastico = useMemo(() => ({
-    bandeja: criarPlastico({ qualidade, riscos, espessura: 0.03 }),
-    tampa: criarPlastico({ qualidade, riscos, espessura: 0.02 }),
-    // dobradiça e hub: opacos o bastante para aparecer através da tampa
-    // (a transmissão só enxerga o que é opaco)
-    dobradica: new THREE.MeshPhysicalMaterial({ color: '#dfe5ef', roughness: 0.28, clearcoat: 1, envMapIntensity: 1.1 }),
-    hub: new THREE.MeshPhysicalMaterial({ color: '#eef2f8', roughness: 0.2, clearcoat: 1, envMapIntensity: 1.2 }),
-    miolo: new THREE.MeshPhysicalMaterial({ color: '#e9eef4', roughness: 0.3, metalness: 0.1, clearcoat: 1, envMapIntensity: 1.1 }),
+    bandeja: criarPlastico({ qualidade, riscos, modo: 'vidro', piso: 0.015 }),
+    fundo: criarPlastico({ qualidade, modo: 'fosco', piso: 0.18 }),
+    tampa: criarPlastico({ qualidade, riscos, modo: 'tampa' }),
+    // o resto é vidro também: transparente e sem escrita de profundidade,
+    // para cada camada aparecer através das outras (o hub pelo furo do
+    // disco, a moldura interna pela tampa)
+    dobradica: criarPlastico({ qualidade, modo: 'vidro', piso: 0.12 }),
+    hub: criarPlastico({ qualidade, modo: 'vidro', piso: 0.06, limiar: 0.32 }),
+    miolo: criarPlastico({ qualidade, modo: 'vidro', piso: 0.02 }),
   }), [qualidade, riscos])
   useEffect(() => () => Object.values(plastico).forEach((m) => m.dispose()), [plastico])
 
@@ -154,8 +162,30 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
     if (!temFaixa) { tampa.toggle(false); invalidate() }
   }, [temFaixa, tampa, invalidate])
 
+  /* a sombra: um retângulo desfocado atrás do estojo, deslocado para baixo
+   * e para a direita — o estojo flutuando na frente da tela, como na
+   * referência. Um plano com textura em vez de ContactShadows: nenhum passe
+   * de render a mais, e a sombra de um objeto de frente para a câmera cai
+   * atrás dele, não num chão que ninguém vê. */
+  const sombra = useMemo(() => {
+    const c = document.createElement('canvas')
+    c.width = c.height = 256
+    const ctx = c.getContext('2d')
+    ctx.filter = 'blur(22px)'
+    ctx.fillStyle = '#000'
+    ctx.beginPath()
+    ctx.roundRect(48, 48, 160, 160, 18)
+    ctx.fill()
+    const t = new THREE.CanvasTexture(c)
+    const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.38, depthWrite: false, color: '#0b0f1e' })
+    const g = new THREE.PlaneGeometry(D.largura * 1.6, D.altura * 1.6)
+    return { t, m, g }
+  }, [])
+  useEffect(() => () => { sombra.t.dispose(); sombra.m.dispose(); sombra.g.dispose() }, [sombra])
+  const sombraRef = useRef()
+
   /* gestos e hit-test */
-  const alvos = useCallback(() => [tampaMesh.current, bandejaMesh.current, discoMesh.current], [])
+  const alvos = useCallback(() => [tampaMesh.current, bandejaMesh.current, paredesMesh.current, discoMesh.current], [])
   const pick = useHitTest({ gl, camera, alvos, registrar: env.setHitTest })
 
   const centroDisco = useCallback(() => {
@@ -208,10 +238,17 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
     const st = drag.estado
 
     if (raiz.current) {
-      raiz.current.rotation.set(st.rotX + st.tiltX, st.rotY + st.tiltY, 0)
+      raiz.current.rotation.set(st.rotX + st.tiltX, st.rotY + st.tiltY, POSE.z)
       raiz.current.scale.setScalar(st.zoom * 0.92)
       // aberta, a tampa sai para a esquerda: o estojo anda um pouco para a direita
       raiz.current.position.x = 0.24 * tampa.estado.x
+    }
+    if (sombraRef.current) {
+      // a sombra segue o estojo e se alarga com a tampa aberta
+      const a = tampa.estado.x
+      sombraRef.current.position.set(0.14 - 0.08 * a, -0.17, -0.55)
+      sombraRef.current.scale.set((1 + 0.55 * a) * st.zoom * 0.92, st.zoom * 0.92, 1)
+      sombraRef.current.rotation.z = st.rotY * 0.05
     }
     if (pivo.current) pivo.current.rotation.y = -tampa.estado.x * ABERTURA
 
@@ -267,9 +304,16 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
 
   const cx = D.disco.centroX
 
+  /* Ordem de desenho dos transparentes, que não escrevem profundidade e
+   * por isso pintam na ordem em que chegam: sombra, fundo fosco, hub,
+   * miolo e paredes, e por fim a tampa. Com o fundo depois do hub, o véu
+   * claro dele apagava os anéis. */
   return (
+    <>
+    <mesh ref={sombraRef} geometry={sombra.g} material={sombra.m} renderOrder={-2} />
     <group ref={raiz}>
-      <mesh ref={bandejaMesh} geometry={geo.bandeja} material={plastico.bandeja} userData={{ parte: 'bandeja' }} renderOrder={2} />
+      <mesh ref={bandejaMesh} geometry={geo.fundo} material={plastico.fundo} userData={{ parte: 'bandeja' }} renderOrder={-1} />
+      <mesh ref={paredesMesh} geometry={geo.bandeja} material={plastico.bandeja} userData={{ parte: 'bandeja' }} renderOrder={2} />
 
       {encarte && capa && (
         <mesh geometry={geo.encarte} position={[cx * 0.5, 0, Z.encarte]}>
@@ -277,11 +321,11 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
         </mesh>
       )}
 
-      <mesh geometry={geo.hub} material={plastico.hub} position={[cx, 0, Z.hubFundo]} />
+      <mesh geometry={geo.hub} material={plastico.hub} position={[cx, 0, Z.hubFundo]} renderOrder={1} />
 
       <group ref={discoGrupo} position={[cx, 0, Z.discoFundo]}>
         <mesh ref={discoMesh} geometry={geo.disco} material={disco.material} userData={{ parte: 'disco' }} />
-        <mesh geometry={geo.miolo} material={plastico.miolo} />
+        <mesh geometry={geo.miolo} material={plastico.miolo} renderOrder={2} />
         {(VARIANTES[variante] || VARIANTES.holo).adesivos && adesivos.map((a, i) => (
           <mesh
             key={`${semente}:${i}`}
@@ -294,12 +338,13 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
         ))}
       </group>
 
-      <mesh geometry={geo.dobradica} material={plastico.dobradica} position={[-D.largura / 2, 0, Z.dobradicaZ]} />
+      <mesh geometry={geo.dobradica} material={plastico.dobradica} position={[-D.largura / 2, 0, Z.dobradicaZ]} renderOrder={2} />
 
       <group ref={pivo} position={[-D.largura / 2, 0, Z.dobradicaZ]}>
         <mesh ref={tampaMesh} geometry={geo.tampa} material={plastico.tampa} userData={{ parte: 'tampa' }} renderOrder={3} />
       </group>
     </group>
+    </>
   )
 }
 
@@ -328,7 +373,7 @@ export default function CdCaseSkin({ frameRef, env }) {
     if (settings.cdVariant && !controle.troca.fase) setVariante(settings.cdVariant)
   }, [settings.cdVariant]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* dica "tap to open · drag to spin": some depois dos primeiros usos */
+  /* dica "tap the case to open it · drag to turn it": some depois dos primeiros usos */
   const [dica, setDica] = useState((settings.hintsSeen || 0) < 3)
   const contou = useRef(false)
   const onInteracao = useCallback(() => {
@@ -408,19 +453,9 @@ export default function CdCaseSkin({ frameRef, env }) {
           semente={semente}
           onInteracao={onInteracao}
         />
-        {qualidade !== 'low' && (
-          <ContactShadows
-            position={[0, -0.86, 0]}
-            opacity={0.42}
-            scale={4}
-            blur={2.6}
-            far={1.6}
-            resolution={qualidade === 'high' ? 512 : 256}
-          />
-        )}
       </Canvas>
 
-      {dica && <p className="cd-dica">tap to open · drag to spin</p>}
+      {dica && <p className="cd-dica">Tap the case to open it · drag to turn it</p>}
 
       <DiscBar
         variante={variante}

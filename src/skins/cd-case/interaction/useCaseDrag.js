@@ -1,7 +1,9 @@
 import { useEffect, useMemo } from 'react'
 
 const GRAU = Math.PI / 180
-export const POSE = { x: -6 * GRAU, y: 18 * GRAU }
+// a pose de repouso: o lado direito e a base um pouco mais perto, e um
+// leve giro no plano — o estojo largado na mesa, não alinhado na régua
+export const POSE = { x: -9 * GRAU, y: -13 * GRAU, z: 4 * GRAU }
 const LIMITE_X = 35 * GRAU
 const INCLINACAO = 3 * GRAU
 const VOLTA_MS = 4000

@@ -47,73 +47,112 @@ export function texturaRiscos(seed = 1997, tamanho = 512) {
   return t
 }
 
+/* A leitura do plástico, de dentro para fora de cada aresta:
+ * - corpo quase invisível (piso de alfa baixo): o que está atrás passa;
+ * - onde a superfície começa a fugir da vista, uma faixa cinza — o
+ *   escurecimento que a espessura do acrílico dá nas quinas;
+ * - na borda mesmo, branco: o Fresnel que desenha cada degrau.
+ * Mais o reflexo das faixas de luz do ambiente, que já vem do material.
+ * É estilização para ler bem sobre qualquer fundo — inclusive a área de
+ * trabalho, onde o acrílico de verdade (4% de reflexo de frente) sumiria. */
+const LEITURA = /* glsl */ `
+{
+  float nv = abs(dot(normal, normalize(vViewPosition)));
+  float rim = 1.0 - nv;
+  // linha escura fina antes da borda, branco na borda
+  float faixa = smoothstep(0.55 - uLimiar, 0.75 - uLimiar, rim) * (1.0 - smoothstep(0.82 - uLimiar, 0.93 - uLimiar * 0.5, rim));
+  float borda = smoothstep(0.88, 0.99, rim);
+  float brilho = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
+  outgoingLight = mix(outgoingLight, vec3(0.16, 0.18, 0.22), faixa * uCinza);
+  outgoingLight += vec3(0.95, 0.97, 1.0) * borda * uBranco;
+  // reflexo forte do ambiente (as faixas de luz) aparece; reflexo fraco some
+  float reflexo = smoothstep(0.5, 1.0, brilho);
+  diffuseColor.a = clamp(uPiso + faixa * 0.7 * uCinza + borda * 0.9 + reflexo * 0.55, 0.0, 1.0);
+}
+`
+
+function comLeitura(m, chave, { piso, cinza = 1, branco = 1, limiar = 0 }) {
+  const uniforms = { uPiso: { value: piso }, uCinza: { value: cinza }, uBranco: { value: branco }, uLimiar: { value: limiar } }
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform float uPiso;
+uniform float uCinza;
+uniform float uBranco;
+uniform float uLimiar;`)
+      .replace('#include <opaque_fragment>', `${LEITURA}
+#include <opaque_fragment>`)
+  }
+  m.customProgramCacheKey = () => `noise-plastic-${chave}`
+  return m
+}
+
 /**
  * O plástico do estojo (acrílico/policarbonato).
  *
- * Média e Alta: `transmission` de verdade, com os valores da spec. A
- * transmissão nativa do three é usada no lugar do MeshTransmissionMaterial
- * do drei porque ela preserva o alfa do que está atrás: numa janela
- * transparente o "atrás" do estojo é a área de trabalho, e o material do
- * drei força alfa 1 e pinta esse vazio de preto.
+ * Dois modos:
  *
- * `thickness` está nas unidades da cena (1 = 100 mm). O 0,6 da spec
- * pressupõe outra escala: aqui ele viraria 60 mm de acrílico, e a refração
- * em espaço de tela deslocaria o disco para fora do lugar — um disco
- * fantasma ao lado do real. 0,02–0,03 é a parede de verdade (2–3 mm).
+ * `vidro` — bandeja, hub, miolo do disco, dobradiça. Transparente e sem
+ * escrita de profundidade, então as camadas aparecem umas através das
+ * outras: a moldura interna através da tampa, o hub através do furo do
+ * disco. É o que dá o emaranhado de linhas claras de um estojo de verdade.
  *
- * Baixa: nada de passe de transmissão — opacidade 0,25 e o reflexo do
- * ambiente. Bem mais barato, e de longe quase igual.
+ * `limiar` antecipa a linha cinza para superfícies menos inclinadas: o hub,
+ * visto de frente, só mostra os anéis concêntricos assim.
+ *
+ * `fosco` — o fundo da bandeja: o mesmo vidro com um véu claro por cima,
+ * o plástico visto de frente com a luz atravessando.
+ *
+ * `tampa` — Média e Alta: `transmission` de verdade, para o disco aparecer
+ * refratado através dela. A transmissão nativa do three é usada no lugar do
+ * MeshTransmissionMaterial do drei porque preserva o alfa do que está
+ * atrás (o drei força alfa 1 e pinta de preto a área de trabalho por trás
+ * do estojo). Sem escrita de profundidade também: sem isso, tudo que é
+ * transparente atrás dela sumiria no teste de profundidade. Na Baixa, a
+ * tampa vira `vidro` e o passe de transmissão some.
+ *
+ * `thickness` está nas unidades da cena (1 = 100 mm). O 0,6 da spec viraria
+ * 60 mm de acrílico e a refração em espaço de tela desenharia um disco
+ * fantasma ao lado do real; 0,02 é a parede de verdade.
  */
-export function criarPlastico({ qualidade, riscos, espessura = 0.03, opaco = false }) {
+export function criarPlastico({ qualidade, riscos, modo = 'vidro', piso = 0.05, cor = '#f4f7ff', limiar = 0 }) {
   const comum = {
-    roughness: 0.05,
+    color: new THREE.Color(cor),
+    roughness: 0.06,
+    metalness: 0,
     ior: 1.49,
     clearcoat: 1,
-    clearcoatRoughness: 0.04,
+    clearcoatRoughness: 0.05,
     specularIntensity: 1,
-    envMapIntensity: 1.2,
-    color: new THREE.Color(opaco ? '#e7ecf6' : '#ffffff'),
+    envMapIntensity: 1.5,
+    depthWrite: false,
   }
   if (riscos) {
     comum.clearcoatNormalMap = riscos
     comum.clearcoatNormalScale = new THREE.Vector2(0.18, 0.18)
   }
 
-  if (qualidade === 'low') {
-    return new THREE.MeshPhysicalMaterial({
+  if (modo === 'tampa' && qualidade !== 'low') {
+    const m = new THREE.MeshPhysicalMaterial({
       ...comum,
-      transparent: true,
-      opacity: opaco ? 0.55 : 0.25,
-      depthWrite: false,
-      side: THREE.DoubleSide,
+      transmission: 1,
+      thickness: 0.02,
+      attenuationColor: new THREE.Color('#eef3ff'),
+      attenuationDistance: 4,
     })
+    return comLeitura(m, 'tampa', { piso: 0.04 })
   }
 
+  const fosco = modo === 'fosco'
   const m = new THREE.MeshPhysicalMaterial({
     ...comum,
-    transmission: opaco ? 0.55 : 1,
-    thickness: espessura,
-    attenuationColor: new THREE.Color('#eef3ff'),
-    attenuationDistance: 4,
-    roughness: opaco ? 0.22 : comum.roughness,
+    transparent: true,
+    opacity: 0.001,   // o alfa real sai do shader (LEITURA)
+    side: fosco ? THREE.FrontSide : THREE.DoubleSide,
+    roughness: fosco ? 0.35 : comum.roughness,
+    emissive: new THREE.Color(fosco ? '#e9eef7' : '#000000'),
+    emissiveIntensity: fosco ? 0.45 : 0,
   })
-
-  /* De frente, acrílico reflete uns 4% — numa janela transparente, um
-   * estojo quase invisível. Duas correções de leitura, não de física:
-   * - borda de Fresnel: onde a superfície foge da vista (as quinas, as
-   *   paredes de lado) ela acende, que é como um estojo de CD se desenha
-   *   contra qualquer fundo;
-   * - um piso de alfa, para o corpo escurecer um tico o que está atrás e
-   *   ler como plástico, não como vidro perfeito. */
-  m.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
-{
-  float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 4.0);
-  outgoingLight += vec3(0.85, 0.9, 1.0) * rim * 0.55;
-  diffuseColor.a = max(diffuseColor.a, 0.07 + rim * 0.35);
-}
-#include <opaque_fragment>`)
-  }
-  m.customProgramCacheKey = () => `noise-plastic-${opaco ? 'o' : 't'}`
-  return m
+  return comLeitura(m, `${modo}-${piso}-${limiar}`, { piso, limiar })
 }
