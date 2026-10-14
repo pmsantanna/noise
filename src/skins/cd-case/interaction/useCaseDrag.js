@@ -1,9 +1,12 @@
 import { useEffect, useMemo } from 'react'
 
 const GRAU = Math.PI / 180
-// a pose de repouso: o lado direito e a base um pouco mais perto, e um
-// leve giro no plano — o estojo largado na mesa, não alinhado na régua
-export const POSE = { x: -9 * GRAU, y: -13 * GRAU, z: 4 * GRAU }
+// a pose de repouso: a base mais perto (dominante em X), o lado direito um
+// pouco, e um leve giro no plano — o estojo largado na mesa, não alinhado
+// na régua. Tirada da silhueta da referência: a aresta de baixo 8% maior
+// que a de cima, a da direita 3,5% maior que a da esquerda. A de antes
+// (x -9, y -13) era dominante em Y e quase não mostrava as paredes.
+export const POSE = { x: -14 * GRAU, y: -7 * GRAU, z: 4 * GRAU }
 const LIMITE_X = 35 * GRAU
 const INCLINACAO = 3 * GRAU
 const VOLTA_MS = 4000

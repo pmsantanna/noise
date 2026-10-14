@@ -34,6 +34,50 @@ const TRANCO = 2.6
 const TROCA_SAI = 0.28
 const TROCA_ENTRA = 0.34
 
+const OPACIDADE_SOMBRA = 0.38
+const OPACIDADE_SOMBRA_DISCO = 0.35
+
+/**
+ * Leva a matriz de `alvo` (um plano de sombra na cena, sem matrixAutoUpdate)
+ * à projeção da peça `fonte` no plano da tela, atrás de tudo (z -0,55),
+ * deslocada (ox, oy).
+ *
+ * Os eixos X e Y da peça projetados em XY viram os eixos do plano: a
+ * sombra herda o giro no plano, a inclinação em X e o deslocamento da
+ * tampa aberta. De lado, o eixo X projetado encolhe até zero — então soma
+ * a espessura projetada (o eixo Z da peça em XY, vezes espessura/largura),
+ * e a sombra afina até a espessura do estojo em vez de sumir. Escalar X
+ * ou trocar pela cos-escala não pegaria a inclinação em X nem o giro.
+ *
+ * Devolve a área projetada relativa (0–1) para a opacidade acompanhar: de
+ * lado, a sombra é mais fina e mais fraca.
+ */
+function achatar(alvo, fonte, ox, oy, fracEsp) {
+  const e = fonte.matrixWorld.elements
+  let ax = e[0]
+  let ay = e[1]
+  const bx = e[4]
+  const by = e[5]
+  const lz = Math.hypot(e[8], e[9]) * fracEsp
+  const la = Math.hypot(ax, ay)
+  if (la > 1e-5) {
+    const k = (la + lz) / la
+    ax *= k
+    ay *= k
+  } else {
+    ax = lz
+    ay = 0
+  }
+  alvo.matrix.set(
+    ax, bx, 0, e[12] + ox,
+    ay, by, 0, e[13] + oy,
+    0, 0, 1, -0.55,
+    0, 0, 0, 1,
+  )
+  alvo.matrixWorldNeedsUpdate = true
+  return Math.min(1, Math.abs(ax * by - ay * bx) / (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]))
+}
+
 const NIVEIS = ['low', 'medium', 'high']
 const DPR = { low: [1, 1], medium: [1, 1.5], high: [1, 2] }
 const AMBIENTE = { low: 64, medium: 128, high: 256 }
@@ -41,26 +85,35 @@ const AMBIENTE = { low: 64, medium: 128, high: 256 }
 /* --------------------------------------------------------------------
  * Iluminação: ambiente sem HDRI nenhum.
  *
- * Três faixas retangulares e um anel, renderizados uma vez num cubemap.
- * São eles que fazem os reflexos lineares nas quinas do plástico — o
- * brilho típico de estojo de CD — e o arco claro que corre pelo disco.
+ * Só retângulos, renderizados uma vez num cubemap: uma chave grande em
+ * cima à esquerda, duas faixas finas (em cima e à esquerda) que fazem os
+ * reflexos lineares nas quinas do plástico — o brilho típico de estojo de
+ * CD —, preenchimentos fracos à direita, de frente e de trás. Sem o anel
+ * de antes: era ele que pintava o círculo de reflexo atravessando o disco
+ * e os adesivos, o "plane com reflexo".
+ *
+ * A chave e a luz direcional vêm do mesmo lado que a luz da LEITURA do
+ * plástico (de cima, da esquerda), e a sombra cai para baixo e para a
+ * direita: tudo conta a mesma história.
  * ------------------------------------------------------------------ */
 function Luz({ qualidade }) {
-  /* Ordem de desenho dos transparentes, que não escrevem profundidade e
-   * por isso pintam na ordem em que chegam: sombra, fundo fosco, hub,
-   * miolo e paredes, e por fim a tampa. Com o fundo depois do hub, o véu
-   * claro dele apagava os anéis. */
+  // na Baixa o cubemap tem 64 px: faixa mais fina que um texel some
+  const fina = qualidade === 'low' ? 0.3 : null
   return (
     <>
       <Environment resolution={AMBIENTE[qualidade]} frames={1}>
-        <Lightformer form="rect" intensity={4.5} position={[0, 3.2, 2]} scale={[9, 0.35, 1]} target={[0, 0, 0]} />
-        <Lightformer form="rect" intensity={3} position={[-4.5, 0.6, 1.5]} scale={[0.3, 7, 1]} target={[0, 0, 0]} />
-        <Lightformer form="rect" intensity={2} position={[4.2, -0.8, 2.4]} scale={[0.6, 6, 1]} target={[0, 0, 0]} />
-        <Lightformer form="ring" intensity={3} position={[0.6, 0.4, 5]} scale={2.4} target={[0, 0, 0]} />
+        {/* chave */}
+        <Lightformer form="rect" intensity={2.2} position={[-1.9, 1.9, 3.4]} scale={[2.4, 1.6, 1]} target={[0, 0, 0]} />
+        {/* faixa de cima e faixa da esquerda */}
+        <Lightformer form="rect" intensity={6} position={[0, 4.2, 1.2]} scale={[10, fina || 0.18, 1]} target={[0, 0, 0]} />
+        <Lightformer form="rect" intensity={4} position={[-4.6, 0.3, 1.0]} scale={[fina || 0.16, 8, 1]} target={[0, 0, 0]} />
+        {/* preenchimentos: direita, frente e trás */}
+        <Lightformer form="rect" intensity={1.2} position={[4.4, -0.6, 1.6]} scale={[0.5, 6, 1]} color="#dfe6ff" target={[0, 0, 0]} />
+        <Lightformer form="rect" intensity={0.5} position={[0.8, 0.6, 6]} scale={[6, 4, 1]} target={[0, 0, 0]} />
         <Lightformer form="rect" intensity={0.6} position={[0, -3, -2]} scale={[6, 2, 1]} color="#b9c6ff" target={[0, 0, 0]} />
       </Environment>
-      <ambientLight intensity={0.2} />
-      <directionalLight position={[1.5, 2.5, 4]} intensity={0.6} />
+      <ambientLight intensity={0.15} />
+      <directionalLight position={[-1.8, 2.6, 3.2]} intensity={0.9} />
     </>
   )
 }
@@ -100,20 +153,24 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
   }, [])
   useEffect(() => () => Object.values(geo).forEach((g) => g.dispose()), [geo])
 
-  /* materiais do plástico: dependem da qualidade */
+  /* materiais do plástico: dependem da qualidade. Um shader só para todos;
+   * o que muda por peça (alfa mínimo, corpo cinza, sulcos...) é uniform */
   const riscos = useMemo(() => texturaRiscos(), [])
   useEffect(() => () => riscos.dispose(), [riscos])
   const plastico = useMemo(() => ({
-    bandeja: criarPlastico({ qualidade, riscos, modo: 'vidro', piso: 0.015 }),
-    fundo: criarPlastico({ qualidade, modo: 'fosco', piso: 0.18 }),
-    tampa: criarPlastico({ qualidade, riscos, modo: 'tampa' }),
-    // o resto é vidro também: transparente e sem escrita de profundidade,
-    // para cada camada aparecer através das outras (o hub pelo furo do
-    // disco, a moldura interna pela tampa)
-    dobradica: criarPlastico({ qualidade, modo: 'vidro', piso: 0.12 }),
-    hub: criarPlastico({ qualidade, modo: 'vidro', piso: 0.06, limiar: 0.32 }),
-    miolo: criarPlastico({ qualidade, modo: 'vidro', piso: 0.06, limiar: 0.32 }),
-    bordaDisco: criarPlastico({ qualidade, modo: 'vidro', piso: 0.12 }),
+    // o fundo engrossa na borda: a placa vista pela espessura
+    fundo: criarPlastico({ qualidade, lado: THREE.FrontSide, piso: 0.05, bordaGrossa: 0.22, meia: [D.largura / 2, D.altura / 2], plano: 1 }),
+    // a bandeja em dois passes, costas antes da frente: as paredes têm alfa
+    // 0,3–0,45, e com DoubleSide num passe só as camadas compunham fora de ordem
+    bandejaTras: criarPlastico({ qualidade, lado: THREE.BackSide, piso: 0.02, corpo: 0.30, sulco: 1 }),
+    bandeja: criarPlastico({ qualidade, lado: THREE.FrontSide, piso: 0.02, corpo: 0.30, sulco: 1 }),
+    hub: criarPlastico({ qualidade, piso: 0.04, corpo: 0.16 }),
+    miolo: criarPlastico({ qualidade, piso: 0.03, corpo: 0.06 }),
+    bordaDisco: criarPlastico({ qualidade, piso: 0.10, corpo: 0.15 }),
+    dobradica: criarPlastico({ qualidade, piso: 0.06, corpo: 0.25 }),
+    // a tampa mora no espaço do pivô: deslocZ devolve o Z do estojo aos sulcos
+    tampaPlaca: criarPlastico({ qualidade, riscos, piso: 0.025, brilhoTampa: 0.05, deslocZ: Z.dobradicaZ, plano: 1 }),
+    tampaDetalhes: criarPlastico({ qualidade, piso: 0.02, corpo: 0.22, sulco: 1, deslocZ: Z.dobradicaZ }),
   }), [qualidade, riscos])
   useEffect(() => () => Object.values(plastico).forEach((m) => m.dispose()), [plastico])
 
@@ -128,7 +185,10 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
   const matRotulo = useMemo(() => criarMaterialRotulo(V.rotulo, rotulo.textura, qualidade, D), [V, rotulo, qualidade])
   useEffect(() => () => matRotulo.material.dispose(), [matRotulo])
 
-  /* a sombra do disco no fundo da bandeja: um anel desfocado */
+  /* a sombra do disco no fundo da bandeja: um anel desfocado, deitado no
+   * topo da placa e puxado para baixo e para a direita (longe da chave).
+   * É a principal deixa de espessura do disco em repouso: na referência,
+   * o fundo fica 16% mais escuro abaixo e à direita dele */
   const sombraDisco = useMemo(() => {
     const c = document.createElement('canvas')
     c.width = c.height = 256
@@ -140,7 +200,7 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
     ctx.arc(128, 128, 34, 0, Math.PI * 2, true)
     ctx.fill('evenodd')
     const t = new THREE.CanvasTexture(c)
-    const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.32, depthWrite: false, color: '#0b0f1e' })
+    const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: OPACIDADE_SOMBRA_DISCO, depthWrite: false, color: '#0b0f1e' })
     return { t, m }
   }, [])
   useEffect(() => () => { sombraDisco.t.dispose(); sombraDisco.m.dispose() }, [sombraDisco])
@@ -182,6 +242,9 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
     return t
   }, [arte])
   useEffect(() => () => capa && capa.dispose(), [capa])
+  // o encarte: a mesma capa, num material próprio, trocado (e liberado) junto com ela
+  const matEncarte = useMemo(() => (capa ? new THREE.MeshStandardMaterial({ map: capa, roughness: 0.55 }) : null), [capa])
+  useEffect(() => () => matEncarte && matEncarte.dispose(), [matEncarte])
 
   const ultimoRotulo = useRef(null)
   useEffect(() => {
@@ -236,7 +299,15 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
    * e para a direita — o estojo flutuando na frente da tela, como na
    * referência. Um plano com textura em vez de ContactShadows: nenhum passe
    * de render a mais, e a sombra de um objeto de frente para a câmera cai
-   * atrás dele, não num chão que ninguém vê. */
+   * atrás dele, não num chão que ninguém vê.
+   *
+   * Duas: a do estojo e a da tampa (a mesma geometria levada meia largura
+   * para a direita, porque a origem da tampa é o eixo da dobradiça). A
+   * cada quadro, cada uma vira a projeção da matriz da sua peça — ver
+   * `achatar`. Preta pura e com blend MAX: onde as duas se cruzam não
+   * escurece em dobro, e com rgb 0 o MAX mantém a saída pré-multiplicada
+   * válida na janela transparente (uma cor ali viraria brilho no desktop
+   * escuro). */
   const sombra = useMemo(() => {
     const c = document.createElement('canvas')
     c.width = c.height = 256
@@ -247,12 +318,30 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
     ctx.roundRect(48, 48, 160, 160, 18)
     ctx.fill()
     const t = new THREE.CanvasTexture(c)
-    const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.38, depthWrite: false, color: '#0b0f1e' })
+    const m = new THREE.MeshBasicMaterial({
+      map: t,
+      color: '#000000',
+      transparent: true,
+      opacity: OPACIDADE_SOMBRA,
+      depthWrite: false,
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.MaxEquation,
+      blendEquationAlpha: THREE.MaxEquation,
+    })
+    const mt = m.clone()
     const g = new THREE.PlaneGeometry(D.largura * 1.6, D.altura * 1.6)
-    return { t, m, g }
+    const gt = g.clone().translate(D.largura / 2, 0, 0)
+    return { t, m, mt, g, gt }
   }, [])
-  useEffect(() => () => { sombra.t.dispose(); sombra.m.dispose(); sombra.g.dispose() }, [sombra])
+  useEffect(() => () => {
+    sombra.t.dispose()
+    sombra.m.dispose()
+    sombra.mt.dispose()
+    sombra.g.dispose()
+    sombra.gt.dispose()
+  }, [sombra])
   const sombraRef = useRef()
+  const sombraTampaRef = useRef()
 
   /* gestos e hit-test */
   const alvos = useCallback(() => [tampaMesh.current, bandejaMesh.current, paredesMesh.current, discoMesh.current], [])
@@ -310,17 +399,24 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
     if (raiz.current) {
       raiz.current.rotation.set(st.rotX + st.tiltX, st.rotY + st.tiltY, POSE.z)
       raiz.current.scale.setScalar(st.zoom * 0.92)
-      // aberta, a tampa sai para a esquerda: o estojo anda um pouco para a direita
-      raiz.current.position.x = 0.24 * tampa.estado.x
-    }
-    if (sombraRef.current) {
-      // a sombra segue o estojo e se alarga com a tampa aberta
-      const a = tampa.estado.x
-      sombraRef.current.position.set(0.14 - 0.08 * a, -0.17, -0.55)
-      sombraRef.current.scale.set((1 + 0.55 * a) * st.zoom * 0.92, st.zoom * 0.92, 1)
-      sombraRef.current.rotation.z = st.rotY * 0.05
+      // aberta, a tampa sai para a esquerda: o estojo anda um pouco para a
+      // direita (com a câmera mais perto, a borda de lá da tampa aumenta mais)
+      raiz.current.position.x = 0.30 * tampa.estado.x
     }
     if (pivo.current) pivo.current.rotation.y = -tampa.estado.x * ABERTURA
+
+    /* as sombras: a projeção das matrizes de agora, então herdam o giro no
+     * plano, a inclinação e a tampa aberta, e afinam de lado */
+    if (raiz.current && sombraRef.current && sombraTampaRef.current && tampaMesh.current) {
+      raiz.current.updateMatrixWorld(true)
+      const esc = st.zoom * 0.92
+      const area = achatar(sombraRef.current, raiz.current, 0.14 * esc, -0.17 * esc, D.espessura / D.largura)
+      sombra.m.opacity = OPACIDADE_SOMBRA * (0.3 + 0.7 * area)
+      const at = achatar(sombraTampaRef.current, tampaMesh.current, 0.14 * esc, -0.17 * esc, D.tampa / D.largura)
+      sombra.mt.opacity = OPACIDADE_SOMBRA * (0.3 + 0.7 * at) * Math.min(1, tampa.estado.x * 3)
+      // fechada, a da tampa some debaixo da do estojo: nem desenha
+      sombraTampaRef.current.visible = tampa.estado.x > 1e-3
+    }
 
     /* giro do disco */
     const tocando = !pausado && (f.np ? f.playing : f.level > 0.02)
@@ -367,10 +463,10 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
       const fz = Math.min(1, fora * 4)
       discoGrupo.current.position.z = Z.discoFundo + fz * 0.35
       discoGrupo.current.position.y = fora * 1.7
-      sombraDisco.m.opacity = 0.32 * (1 - fora)
+      sombraDisco.m.opacity = OPACIDADE_SOMBRA_DISCO * (1 - fora)
       if (p >= 1) {
         if (troca.fase === 'sai') { troca.fase = 'entra'; troca.t = 0; controle.aplicarVariante() }
-        else { troca.fase = null; discoGrupo.current.position.y = 0; discoGrupo.current.position.z = Z.discoFundo; sombraDisco.m.opacity = 0.32 }
+        else { troca.fase = null; discoGrupo.current.position.y = 0; discoGrupo.current.position.z = Z.discoFundo; sombraDisco.m.opacity = OPACIDADE_SOMBRA_DISCO }
       }
       mexeTroca = true
     }
@@ -381,23 +477,28 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
   const cx = D.disco.centroX
 
   /* Ordem de desenho dos transparentes, que não escrevem profundidade e
-   * por isso pintam na ordem em que chegam: sombra, fundo fosco, hub,
-   * miolo e paredes, e por fim a tampa. Com o fundo depois do hub, o véu
-   * claro dele apagava os anéis. */
+   * por isso pintam na ordem em que chegam: as sombras projetadas (-2, e
+   * antes de tudo: o blend MAX delas só fica certo sobre o vazio), o fundo
+   * (-1), a sombra do disco deitada nele (0), o hub (1), as costas da
+   * bandeja (1,9), a frente dela com o miolo, a borda do disco e a
+   * dobradiça (2) e por fim a tampa (3). Com o fundo depois do hub, o véu
+   * dele apagava os anéis. */
   return (
     <>
-    <mesh ref={sombraRef} geometry={sombra.g} material={sombra.m} renderOrder={-2} />
+    {/* fora da raiz: a matriz delas é montada à mão a cada quadro */}
+    <mesh ref={sombraRef} geometry={sombra.g} material={sombra.m} renderOrder={-2} matrixAutoUpdate={false} frustumCulled={false} />
+    <mesh ref={sombraTampaRef} geometry={sombra.gt} material={sombra.mt} renderOrder={-2} matrixAutoUpdate={false} frustumCulled={false} />
     <group ref={raiz}>
       <mesh ref={bandejaMesh} geometry={geo.fundo} material={plastico.fundo} userData={{ parte: 'bandeja' }} renderOrder={-1} />
+      <mesh geometry={geo.bandeja} material={plastico.bandejaTras} renderOrder={1.9} />
       <mesh ref={paredesMesh} geometry={geo.bandeja} material={plastico.bandeja} userData={{ parte: 'bandeja' }} renderOrder={2} />
 
-      {encarte && capa && (
-        <mesh geometry={geo.encarte} position={[0, 0, Z.encarte]}>
-          <meshStandardMaterial map={capa} roughness={0.55} />
-        </mesh>
+      {/* o encarte, atrás da placa do fundo: só com capa */}
+      {encarte && matEncarte && (
+        <mesh geometry={geo.encarte} material={matEncarte} position={[0, 0, Z.encarte]} />
       )}
 
-      <mesh geometry={geo.sombraDisco} material={sombraDisco.m} position={[cx + 0.008, -0.012, Z.encarte + 0.001]} />
+      <mesh geometry={geo.sombraDisco} material={sombraDisco.m} position={[cx + 0.02, -0.03, Z.baseFrente + 0.0006]} renderOrder={0} />
       <mesh geometry={geo.hub} material={plastico.hub} position={[cx, 0, Z.hubFundo]} renderOrder={1} />
 
       <group ref={discoGrupo} position={[cx, 0, Z.discoFundo]}>
@@ -423,8 +524,8 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
       <mesh geometry={geo.dobradica} material={plastico.dobradica} position={[-D.largura / 2 + D.dobradica.recuo, 0, Z.dobradicaZ]} renderOrder={2} />
 
       <group ref={pivo} position={[-D.largura / 2, 0, Z.dobradicaZ]}>
-        <mesh ref={tampaMesh} geometry={geo.tampaPlaca} material={plastico.tampa} userData={{ parte: 'tampa' }} renderOrder={3} />
-        <mesh geometry={geo.tampaDetalhes} material={plastico.tampa} renderOrder={3} />
+        <mesh ref={tampaMesh} geometry={geo.tampaPlaca} material={plastico.tampaPlaca} userData={{ parte: 'tampa' }} renderOrder={3} />
+        <mesh geometry={geo.tampaDetalhes} material={plastico.tampaDetalhes} renderOrder={3} />
       </group>
     </group>
     </>
@@ -499,19 +600,17 @@ export default function CdCaseSkin({ frameRef, env }) {
       <Canvas
         frameloop="demand"
         dpr={DPR[qualidade]}
-        camera={{ fov: 30, position: [0, 0.05, 5.1], near: 0.1, far: 30 }}
+        camera={{ fov: 38, position: [0, 0.05, 4.4], near: 0.1, far: 30 }}
         gl={{ alpha: true, antialias: qualidade !== 'low', powerPreference: 'default' }}
         onCreated={({ gl, invalidate }) => {
+          // o vazio continua vazio: o que está atrás do estojo é o desktop
           gl.setClearColor(0x000000, 0)
-          /* O three, antes do passe de transmissão, troca o fundo
-           * transparente por branco a 50% (renderTransmissionPass: "if
-           * clearAlpha < 1, setClearColor(0xffffff, 0.5)"). Numa página
-           * isso evita refração preta; numa janela transparente sobre a
-           * área de trabalho, deixa o plástico leitoso e opaco. Aqui o
-           * vazio continua vazio: o que está atrás do estojo é o desktop. */
-          const original = gl.setClearColor.bind(gl)
-          gl.setClearColor = (cor, alfa) => (cor === 0xffffff && alfa === 0.5 ? original(0x000000, 0) : original(cor, alfa))
-          gl.toneMapping = THREE.ACESFilmicToneMapping
+          /* Neutral no lugar do ACES: o ACES leva 1,0 a ~0,8 e puxa os
+           * matizes — acinzentava a borda dos adesivos e tiraria a capa do
+           * álbum do tom no rótulo. O plástico nem passa por aqui
+           * (toneMapped: false): a cor dele já sai pronta da LEITURA. */
+          gl.toneMapping = THREE.NeutralToneMapping
+          gl.toneMappingExposure = 1.0
           invalidar.current = invalidate
         }}
       >
