@@ -1,10 +1,12 @@
 /**
  * Todas as medidas do estojo num lugar só.
  *
- * Unidade: 1 = 100 mm. Um estojo de CD de verdade (jewel case) tem
- * 142 × 125 × 10 mm e o disco tem 120 mm com furo de 15 mm; é daí que vêm
- * os números. Ajustar a proporção é mexer aqui, não caçar constante pela
- * cena.
+ * Unidade: 1 = 100 mm. O disco é o de verdade (120 mm, furo de 15 mm); o
+ * estojo é estilizado: quadrado, 142 × 142, com o disco no meio. Na
+ * referência, estojo/disco dá 1,19 nos dois eixos — o jewel case real
+ * (142 × 125) deixava o disco quase encostado em cima e embaixo, sem
+ * espaço para a estrutura de dentro (nervuras, abas, dedos). Ajustar a
+ * proporção é mexer aqui, não caçar constante pela cena.
  *
  * Eixos: o estojo fica de frente para a câmera, no plano XY, com a
  * espessura em Z (+Z aponta para quem olha). A dobradiça fica na lateral
@@ -12,22 +14,21 @@
  */
 export const CASE_DIMENSIONS = {
   largura: 1.42,
-  altura: 1.25,
+  altura: 1.42,
   espessura: 0.104,
-  raioCanto: 0.014,
+  // >= o maior recuo dos perfis varridos (0,048, na tampa): com menos, os
+  // cantos de dentro da varredura se dobram e o canto sai rasgado
+  raioCanto: 0.05,
 
   base: 0.014,            // placa do fundo da bandeja
-  parede: 0.018,          // espessura das paredes laterais da bandeja
   tampa: 0.016,           // placa da tampa
-  bordaTampa: 0.035,      // largura da borda em relevo da tampa
-  relevo: 0.006,          // altura da borda em relevo
 
   disco: {
     raio: 0.6,            // 120 mm
     furo: 0.075,          // 15 mm
     espessura: 0.020,     // 2 mm (o real é 1,2: de lado, a parede sumia; acima disso vira bolacha de chope)
     quina: 0.005,         // raio do arredondado da borda de fora
-    centroX: 0.04,
+    centroX: 0,           // centrado: na referência, a 1–2 px do meio
     empilhar: { centro: 0.163, largura: 0.008, altura: 0.0015 },
     metal: { dentro: 0.172, fora: 0.588 },
     trilhas: { dentro: 0.23, fora: 0.582 },
@@ -35,44 +36,76 @@ export const CASE_DIMENSIONS = {
     miolo: 0.172,
   },
 
+  // a roseta: até 0,165 ela mora dentro da parte clara do disco
+  // (0,075–0,172), onde aparece; mais para fora o metal opaco esconderia
   hub: {
-    raio: 0.2,
+    raio: 0.165,
     altura: 0.012,
     dentes: 12,
   },
 
+  // os nós da dobradiça ficam dentro da silhueta (recuo = raio): para
+  // fora, viravam dois calombos na lateral esquerda
   dobradica: {
-    raio: 0.022,
-    comprimento: 0.15,
-    y: 0.44,              // ± a partir do centro
+    raio: 0.014,
+    comprimento: 0.10,
+    y: 0.40,              // ± a partir do centro
+    recuo: 0.014,         // do lado esquerdo até o eixo dos cilindros
   },
 
+  // as abas do encarte, presas na tampa, do lado oposto à dobradiça; em
+  // ±0,22 caem no vão entre a parede e os braços direitos dos canais em L
   abas: {
     largura: 0.018,
     altura: 0.13,
     profundidade: 0.03,
-    y: [-0.32, 0.32],
+    y: [-0.22, 0.22],
   },
 
-  encarte: { largura: 1.3, altura: 1.17 },
+  // a arte é quadrada (o 1,30 × 1,17 de antes a esticava); 1,34 cabe
+  // dentro do degrau da parede (u = 0,034)
+  encarte: { largura: 1.34, altura: 1.34 },
 
-  // o miolo da bandeja: a moldura interna com entalhes que segura o
-  // encarte e dá ao estojo aquelas linhas paralelas todas
+  // os quatro canais em L de nervura dupla nos cantos de dentro da bandeja
   interno: {
-    recuo: 0.062,         // da borda de fora até a moldura interna
-    largura: 0.022,       // espessura da moldura interna
-    altura: 0.03,
-    entalheTopo: 0.24,    // vão no meio de cima e de baixo (o dedo entra ali)
-    entalheLado: 0.18,    // vão no meio da direita
-    trava: { largura: 0.07, altura: 0.25, x: 0.035 },  // trava retangular da lombada
-    abasDisco: 4,         // abas que encostam na borda do disco
+    recuo: 0.058,         // do contorno até a quina do L: sobra um vão visível depois da parede
+    nervura: 0.010,       // largura de cada nervura (o bisel soma 0,004 de cada lado)
+    vao: 0.014,           // entre as duas nervuras do canal
+    altura: 0.055,        // do fundo até o topo das nervuras
+    braco: 0.32,          // braços de cima, de baixo e da direita
+    bracoLombada: 0.44,   // braços da esquerda: param logo acima e abaixo da trava
+    raio: 0.03,           // quina de fora do L
   },
-  bisel: 0.006,           // raio das quinas extrudadas: é ele que pega a luz
+
+  // a trava da tampa, medida na referência: 0,22 × 0,40 com um laço de
+  // dentro de 0,11 × 0,26, por cima do disco no meio da esquerda
+  trava: {
+    largura: 0.22,
+    altura: 0.40,
+    barra: 0.012,
+    raio: 0.03,
+    profundidade: 0.007,
+    interno: { largura: 0.11, altura: 0.26, raio: 0.03 },
+  },
+
+  // abas radiais que seguram a borda do disco (paradas: o disco gira por baixo)
+  abasDisco: { angulos: [60, 120, 240, 300], raio: 0.612, comprimento: 0.05, largura: 0.02 },
+
+  // os dedos em J dos dois cantos de baixo
+  dedos: { x: 0.48, yBase: -0.612, yTopo: -0.47, largura: 0.018, altura: 0.03 },
 
   aberturaGraus: 105,
 }
 
-/** Alturas em Z derivadas das medidas: quem fica na frente de quem. */
+/**
+ * Alturas em Z derivadas das medidas: quem fica na frente de quem.
+ *
+ * Com as medidas de hoje (z):
+ *   encarte -0,0528 · fundo -0,052 · baseFrente -0,038 · discoFundo -0,0255
+ *   discoFrente -0,0055 · rotuloFrente -0,003 · adesivos <= +0,004
+ *   ombro +0,008 · topo das nervuras +0,017 · fundo da trava +0,029
+ *   tampaFundo +0,036 · dobradicaZ +0,044 · tampaFrente +0,052 · aro da tampa +0,056
+ */
 export function camadas(D = CASE_DIMENSIONS) {
   const fundo = -D.espessura / 2
   const baseFrente = fundo + D.base
@@ -82,12 +115,15 @@ export function camadas(D = CASE_DIMENSIONS) {
   return {
     fundo,
     baseFrente,
-    encarte: baseFrente + 0.0015,
+    // o encarte fica atrás da placa do fundo: visto através de 1,4 mm de
+    // plástico, com paralaxe, como o papel de um estojo de verdade
+    encarte: fundo - 0.0008,
     hubFundo: baseFrente,
     discoFundo,
     discoFrente: discoFundo + D.disco.espessura,
     rotuloFrente: discoFundo + D.disco.espessura + D.disco.rotulo.espessura,
-    paredeAltura: tampaFundo - baseFrente,
+    // o ombro da parede: onde a saia da tampa encosta, por fora
+    ombro: tampaFundo - 0.028,
     tampaFundo,
     tampaFrente: D.espessura / 2,
     dobradicaZ: D.espessura / 2 - D.tampa / 2,

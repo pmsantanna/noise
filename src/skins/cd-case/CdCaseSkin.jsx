@@ -79,20 +79,25 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
   const paredesMesh = useRef()
   const discoMesh = useRef()
 
-  /* geometria: criada uma vez, liberada no desmonte */
-  const geo = useMemo(() => ({
-    bandeja: geometriaBandeja(D),
-    fundo: geometriaFundo(D),
-    tampa: geometriaTampa(D),
-    dobradica: geometriaDobradica(D),
-    hub: geometriaHub(D),
-    disco: geometriaDisco(D),
-    miolo: geometriaMiolo(D),
-    rotulo: geometriaRotulo(D),
-    bordaDisco: geometriaBordaDisco(D),
-    sombraDisco: new THREE.PlaneGeometry(1.36, 1.36),
-    encarte: new THREE.PlaneGeometry(D.encarte.largura, D.encarte.altura),
-  }), [])
+  /* geometria: criada uma vez, liberada no desmonte. A tampa vem em duas
+   * (chapa e detalhes): cada uma vira um mesh, e as duas são liberadas */
+  const geo = useMemo(() => {
+    const tampa = geometriaTampa(D)
+    return {
+      bandeja: geometriaBandeja(D),
+      fundo: geometriaFundo(D),
+      tampaPlaca: tampa.placa,
+      tampaDetalhes: tampa.detalhes,
+      dobradica: geometriaDobradica(D),
+      hub: geometriaHub(D),
+      disco: geometriaDisco(D),
+      miolo: geometriaMiolo(D),
+      rotulo: geometriaRotulo(D),
+      bordaDisco: geometriaBordaDisco(D),
+      sombraDisco: new THREE.PlaneGeometry(1.36, 1.36),
+      encarte: new THREE.PlaneGeometry(D.encarte.largura, D.encarte.altura),
+    }
+  }, [])
   useEffect(() => () => Object.values(geo).forEach((g) => g.dispose()), [geo])
 
   /* materiais do plástico: dependem da qualidade */
@@ -387,7 +392,7 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
       <mesh ref={paredesMesh} geometry={geo.bandeja} material={plastico.bandeja} userData={{ parte: 'bandeja' }} renderOrder={2} />
 
       {encarte && capa && (
-        <mesh geometry={geo.encarte} position={[cx * 0.5, 0, Z.encarte]}>
+        <mesh geometry={geo.encarte} position={[0, 0, Z.encarte]}>
           <meshStandardMaterial map={capa} roughness={0.55} />
         </mesh>
       )}
@@ -413,10 +418,13 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
         ))}
       </group>
 
-      <mesh geometry={geo.dobradica} material={plastico.dobradica} position={[-D.largura / 2, 0, Z.dobradicaZ]} renderOrder={2} />
+      {/* os nós da dobradiça, recuados para dentro da silhueta; o eixo de
+        * giro da tampa (o pivô) continua na lateral */}
+      <mesh geometry={geo.dobradica} material={plastico.dobradica} position={[-D.largura / 2 + D.dobradica.recuo, 0, Z.dobradicaZ]} renderOrder={2} />
 
       <group ref={pivo} position={[-D.largura / 2, 0, Z.dobradicaZ]}>
-        <mesh ref={tampaMesh} geometry={geo.tampa} material={plastico.tampa} userData={{ parte: 'tampa' }} renderOrder={3} />
+        <mesh ref={tampaMesh} geometry={geo.tampaPlaca} material={plastico.tampa} userData={{ parte: 'tampa' }} renderOrder={3} />
+        <mesh geometry={geo.tampaDetalhes} material={plastico.tampa} renderOrder={3} />
       </group>
     </group>
     </>
