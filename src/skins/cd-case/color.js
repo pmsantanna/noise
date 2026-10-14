@@ -37,3 +37,27 @@ export function corDominante(url) {
     img.src = url
   })
 }
+
+/** A mesma média, de uma imagem já carregada (sem baixar de novo). */
+export function corDaImagem(img) {
+  try {
+    const c = document.createElement('canvas')
+    c.width = c.height = 8
+    const ctx = c.getContext('2d', { willReadFrequently: true })
+    ctx.drawImage(img, 0, 0, 8, 8)
+    const d = ctx.getImageData(0, 0, 8, 8).data
+    let r = 0, g = 0, b = 0, peso = 0
+    for (let i = 0; i < d.length; i += 4) {
+      const max = Math.max(d[i], d[i + 1], d[i + 2])
+      const min = Math.min(d[i], d[i + 1], d[i + 2])
+      const sat = max === 0 ? 0 : (max - min) / max
+      const w = 0.05 + sat * sat * (max / 255)
+      r += d[i] * w; g += d[i + 1] * w; b += d[i + 2] * w; peso += w
+    }
+    if (!peso) return null
+    const hex = (v) => Math.round(v / peso).toString(16).padStart(2, '0')
+    return `#${hex(r)}${hex(g)}${hex(b)}`
+  } catch {
+    return null
+  }
+}

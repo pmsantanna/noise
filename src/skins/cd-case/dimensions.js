@@ -23,11 +23,16 @@ export const CASE_DIMENSIONS = {
   relevo: 0.006,          // altura da borda em relevo
 
   disco: {
-    raio: 0.6,
-    furo: 0.075,
-    miolo: 0.17,          // anel transparente do centro, sem dados
-    espessura: 0.012,
-    centroX: 0.04,        // a lombada empurra o disco um pouco para a direita
+    raio: 0.6,            // 120 mm
+    furo: 0.075,          // 15 mm
+    espessura: 0.020,     // 2 mm (o real é 1,2: de lado, a parede sumia; acima disso vira bolacha de chope)
+    quina: 0.005,         // raio do arredondado da borda de fora
+    centroX: 0.04,
+    empilhar: { centro: 0.163, largura: 0.008, altura: 0.0015 },
+    metal: { dentro: 0.172, fora: 0.588 },
+    trilhas: { dentro: 0.23, fora: 0.582 },
+    rotulo: { dentro: 0.185, fora: 0.57, espessura: 0.0025, bisel: 0.0006 },
+    miolo: 0.172,
   },
 
   hub: {
@@ -72,7 +77,8 @@ export function camadas(D = CASE_DIMENSIONS) {
   const fundo = -D.espessura / 2
   const baseFrente = fundo + D.base
   const tampaFundo = D.espessura / 2 - D.tampa
-  const discoFundo = baseFrente + D.hub.altura
+  // meio milímetro de folga sobre o hub: o disco apoia, não afunda nele
+  const discoFundo = baseFrente + D.hub.altura + 0.0005
   return {
     fundo,
     baseFrente,
@@ -80,6 +86,7 @@ export function camadas(D = CASE_DIMENSIONS) {
     hubFundo: baseFrente,
     discoFundo,
     discoFrente: discoFundo + D.disco.espessura,
+    rotuloFrente: discoFundo + D.disco.espessura + D.disco.rotulo.espessura,
     paredeAltura: tampaFundo - baseFrente,
     tampaFundo,
     tampaFrente: D.espessura / 2,

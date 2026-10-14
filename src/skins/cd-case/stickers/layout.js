@@ -49,17 +49,25 @@ export const ADESIVOS = [
  * cola adesivo em tudo. Os grandes vão primeiro — é mais fácil
  * achar fresta para uma estrela do que para o wordmark.
  */
-export function gerarLayout(seed, D = CASE_DIMENSIONS) {
+const COM_CAPA = ['label', 'noise', 'play', 'vinil', 'onda', 'raio', 'coracao', 'estrela', 'estrela', 'estrela']
+
+export function gerarLayout(seed, D = CASE_DIMENSIONS, { comCapa = false } = {}) {
   const rnd = mulberry32(seed)
-  const min = D.disco.miolo + 0.05
-  const max = D.disco.raio - 0.05
+  // com capa no rótulo: menos adesivos, menores, na faixa de fora — a capa aparece
+  const fonte = comCapa
+    ? COM_CAPA.map((id, i) => ADESIVOS.filter((a) => a.id === id)[COM_CAPA.slice(0, i).filter((x) => x === id).length]).map((a) => ({ ...a, escala: a.escala * 0.85 }))
+    : ADESIVOS
+  const min = comCapa ? 0.36 : D.disco.rotulo.dentro + 0.04
+  const max = D.disco.rotulo.fora - 0.05
   const postos = []
 
-  const ordem = [...ADESIVOS].sort((a, b) => b.escala - a.escala)
+  const ordem = [...fonte].sort((a, b) => b.escala - a.escala)
   for (const a of ordem) {
     let melhor = null
+    // teto por adesivo: o papel do adesivo não passa da borda do rótulo
+    const teto = Math.max(min, Math.min(max, D.disco.rotulo.fora - 0.004 - a.escala * 0.45))
     for (let tentativa = 0; tentativa < 60; tentativa++) {
-      const raio = min + rnd() * (max - min)
+      const raio = min + rnd() * (teto - min)
       const angulo = rnd() * Math.PI * 2
       const x = Math.cos(angulo) * raio
       const y = Math.sin(angulo) * raio
@@ -68,7 +76,6 @@ export function gerarLayout(seed, D = CASE_DIMENSIONS) {
       const r = a.escala * 0.4
       const folga = postos.reduce((m, p) => Math.min(m, Math.hypot(p.x - x, p.y - y) - p.r - r), Infinity)
       // o adesivo não pode sair do disco
-      if (raio + r > D.disco.raio - 0.02) continue
       if (!melhor || folga > melhor.folga) melhor = { x, y, r, raio, angulo, folga }
       if (folga > 0) break
     }

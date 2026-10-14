@@ -22,11 +22,12 @@ export function criarEtiqueta() {
     const ctx = c.getContext('2d')
     ctx.clearRect(0, 0, L, A)
 
-    // papel com sombra leve
+    // papel com a linha de corte em volta (a mesma dos adesivos do atlas:
+    // simétrica, para não virar franja de um lado só quando o disco gira)
     ctx.save()
-    ctx.shadowColor = 'rgba(0,0,0,0.3)'
-    ctx.shadowBlur = 12
-    ctx.shadowOffsetY = 5
+    ctx.shadowColor = 'rgba(0,0,0,0.35)'
+    ctx.shadowBlur = 3
+    ctx.shadowOffsetY = 0
     ctx.fillStyle = '#fbfaf6'
     ctx.beginPath()
     ctx.roundRect(14, 14, L - 28, A - 34, 26)

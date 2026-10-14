@@ -24,6 +24,27 @@ export function geometriaAdesivo(celula, proporcao = 1, escala = 1) {
   return g
 }
 
+/**
+ * Com alphaToCoverage o three não define OPAQUE: o alfa da borda (o mesmo
+ * 0..1 que decide quantas amostras do MSAA o adesivo cobre) vai parar no
+ * canvas. Numa janela transparente isso furava a borda do adesivo — um
+ * anel de 1 px onde o desktop aparecia através do disco, com cor maior
+ * que o alfa (pré-multiplicado inválido). Então mistura só o alfa: a cor
+ * entra como está (ONE, ZERO) e o alfa soma ao de baixo (ONE, ONE), que é
+ * o rótulo, opaco — dá 1. Por isso os adesivos desenham depois do disco
+ * (renderOrder 1 na cena).
+ */
+function alfaColado(m) {
+  m.blending = THREE.CustomBlending
+  m.blendEquation = THREE.AddEquation
+  m.blendSrc = THREE.OneFactor
+  m.blendDst = THREE.ZeroFactor
+  m.blendEquationAlpha = THREE.AddEquation
+  m.blendSrcAlpha = THREE.OneFactor
+  m.blendDstAlpha = THREE.OneFactor
+  return m
+}
+
 const ESPECTRO = /* glsl */ `
 vec3 espectroFoil(float t) {
   return clamp(vec3(0.6) + vec3(0.45) * cos(6.28318 * (vec3(t) + vec3(0.0, 0.33, 0.67))), 0.0, 1.0);
@@ -44,7 +65,11 @@ export function criarMaterialAdesivos(atlas) {
   }
   const m = new THREE.MeshPhysicalMaterial({
     map: atlas.mapa,
-    alphaTest: 0.35,
+    // corte no meio da linha de corte; alphaToCoverage alisa a borda com o
+    // MSAA que já está ligado (de graça) e o adesivo continua opaco,
+    // escrevendo profundidade — nenhuma camada nova de ordenação
+    alphaTest: 0.5,
+    alphaToCoverage: true,
     roughness: 0.42,
     metalness: 0,
     clearcoat: 0.6,
@@ -69,19 +94,20 @@ ${ESPECTRO}`)
 #include <opaque_fragment>`)
   }
   m.customProgramCacheKey = () => 'noise-stickers'
-  return { material: m, uniforms }
+  return { material: alfaColado(m), uniforms }
 }
 
 /** A etiqueta é papel: sem foil, mas acende junto no pulso. */
 export function criarMaterialEtiqueta(textura) {
-  return new THREE.MeshPhysicalMaterial({
+  return alfaColado(new THREE.MeshPhysicalMaterial({
     map: textura,
     emissiveMap: textura,
     emissive: new THREE.Color('#ffffff'),
     emissiveIntensity: 0,
-    alphaTest: 0.35,
+    alphaTest: 0.5,
+    alphaToCoverage: true,
     roughness: 0.62,
     clearcoat: 0.2,
     side: THREE.DoubleSide,
-  })
+  }))
 }

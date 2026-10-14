@@ -70,10 +70,14 @@ export function criarAtlas() {
 
     const papel = silhuetaBranca(arte, CELULA * 0.038)
 
+    // linha de corte, não sombra: fina e simétrica. Deslocada, o alphaTest
+    // cortava a sombra mole numa franja preta dura de UM lado só, que
+    // girava junto com o disco; em volta toda, lê como adesivo colado em
+    // qualquer ângulo
     cc.save()
-    cc.shadowColor = 'rgba(0, 0, 0, 0.45)'
-    cc.shadowBlur = 14
-    cc.shadowOffsetY = 7
+    cc.shadowColor = 'rgba(0, 0, 0, 0.35)'
+    cc.shadowBlur = 3
+    cc.shadowOffsetY = 0
     cc.drawImage(papel, cx, cy)
     cc.restore()
     cc.drawImage(arte, cx, cy)

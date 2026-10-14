@@ -8,9 +8,10 @@ import { VARIANTES } from './variants'
 import { geometriaBandeja, geometriaFundo } from './geometry/tray'
 import { geometriaTampa, geometriaDobradica } from './geometry/lid'
 import { geometriaHub } from './geometry/hub'
-import { geometriaDisco, geometriaMiolo } from './geometry/disc'
+import { geometriaDisco, geometriaMiolo, geometriaRotulo, geometriaBordaDisco } from './geometry/disc'
 import { criarPlastico, texturaRiscos } from './materials/plastic'
-import { criarMaterialDisco } from './materials/holoDisc'
+import { criarMaterialDisco, criarMaterialRotulo } from './materials/holoDisc'
+import { criarRotulo } from './stickers/rotulo'
 import { criarAtlas } from './stickers/atlas'
 import { criarEtiqueta } from './stickers/label'
 import { gerarLayout, SEMENTE_PADRAO } from './stickers/layout'
@@ -18,7 +19,7 @@ import { geometriaAdesivo, criarMaterialAdesivos, criarMaterialEtiqueta } from '
 import { useLidToggle } from './interaction/useLidToggle'
 import { useCaseDrag, POSE } from './interaction/useCaseDrag'
 import { useHitTest } from './interaction/useHitTest'
-import { corDominante } from './color'
+import { corDaImagem } from './color'
 import DiscBar from './DiscBar'
 import { suporteWebGL } from '../webgl'
 
@@ -87,6 +88,9 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
     hub: geometriaHub(D),
     disco: geometriaDisco(D),
     miolo: geometriaMiolo(D),
+    rotulo: geometriaRotulo(D),
+    bordaDisco: geometriaBordaDisco(D),
+    sombraDisco: new THREE.PlaneGeometry(1.36, 1.36),
     encarte: new THREE.PlaneGeometry(D.encarte.largura, D.encarte.altura),
   }), [])
   useEffect(() => () => Object.values(geo).forEach((g) => g.dispose()), [geo])
@@ -103,13 +107,38 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
     // disco, a moldura interna pela tampa)
     dobradica: criarPlastico({ qualidade, modo: 'vidro', piso: 0.12 }),
     hub: criarPlastico({ qualidade, modo: 'vidro', piso: 0.06, limiar: 0.32 }),
-    miolo: criarPlastico({ qualidade, modo: 'vidro', piso: 0.02 }),
+    miolo: criarPlastico({ qualidade, modo: 'vidro', piso: 0.06, limiar: 0.32 }),
+    bordaDisco: criarPlastico({ qualidade, modo: 'vidro', piso: 0.12 }),
   }), [qualidade, riscos])
   useEffect(() => () => Object.values(plastico).forEach((m) => m.dispose()), [plastico])
 
   /* o disco: material por variante */
-  const disco = useMemo(() => criarMaterialDisco(VARIANTES[variante] || VARIANTES.holo, D), [variante])
+  const V = VARIANTES[variante] || VARIANTES.holo
+  const disco = useMemo(() => criarMaterialDisco(V.aro, D), [V])
   useEffect(() => () => disco.material.dispose(), [disco])
+
+  /* o rótulo: canvas único (capa ou padrão), material por variante e qualidade */
+  const rotulo = useMemo(() => criarRotulo(D), [])
+  useEffect(() => () => rotulo.textura.dispose(), [rotulo])
+  const matRotulo = useMemo(() => criarMaterialRotulo(V.rotulo, rotulo.textura, qualidade, D), [V, rotulo, qualidade])
+  useEffect(() => () => matRotulo.material.dispose(), [matRotulo])
+
+  /* a sombra do disco no fundo da bandeja: um anel desfocado */
+  const sombraDisco = useMemo(() => {
+    const c = document.createElement('canvas')
+    c.width = c.height = 256
+    const ctx = c.getContext('2d')
+    ctx.filter = 'blur(3px)'
+    ctx.fillStyle = '#000'
+    ctx.beginPath()
+    ctx.arc(128, 128, 113, 0, Math.PI * 2)
+    ctx.arc(128, 128, 34, 0, Math.PI * 2, true)
+    ctx.fill('evenodd')
+    const t = new THREE.CanvasTexture(c)
+    const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.32, depthWrite: false, color: '#0b0f1e' })
+    return { t, m }
+  }, [])
+  useEffect(() => () => { sombraDisco.t.dispose(); sombraDisco.m.dispose() }, [sombraDisco])
 
   /* adesivos: atlas único gerado na montagem, layout por semente */
   const atlas = useMemo(() => criarAtlas(), [])
@@ -124,37 +153,73 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
     matEtiqueta.dispose()
   }, [atlas, etiqueta, matAdesivos, matEtiqueta])
 
-  const adesivos = useMemo(() => gerarLayout(semente, D).map((a) => ({
+  /* capa: uma imagem só, para o rótulo, o encarte e a cor de acento */
+  const np = env.np
+  const [arte, setArte] = useState(null)
+  const [acento, setAcento] = useState(null)
+  useEffect(() => {
+    let vivo = true
+    const url = np && np.artworkUrl
+    if (!url) { setArte(null); setAcento(null); return () => { vivo = false } }
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => { if (vivo) { setArte(img); setAcento(corDaImagem(img)) } }
+    img.onerror = () => { if (vivo) { setArte(null); setAcento(null) } }
+    img.src = url
+    return () => { vivo = false }
+  }, [np && np.artworkUrl])
+  const capa = useMemo(() => {
+    if (!arte) return null
+    const t = new THREE.Texture(arte)
+    t.colorSpace = THREE.SRGBColorSpace
+    t.anisotropy = 4
+    t.needsUpdate = true
+    return t
+  }, [arte])
+  useEffect(() => () => capa && capa.dispose(), [capa])
+
+  const ultimoRotulo = useRef(null)
+  useEffect(() => {
+    const titulo = np ? np.title : '—'
+    const artista = np ? np.artist : ''
+    const args = { imagem: arte, titulo, artista, acento, estilo: V.rotulo }
+    ultimoRotulo.current = args
+    etiqueta.desenhar(args)
+    rotulo.desenhar(args)
+    matRotulo.uniforms.uFoil.value = arte ? V.rotulo.foilCapa : V.rotulo.foil
+    invalidate()
+  }, [arte, acento, np && np.title, np && np.artist, V, etiqueta, rotulo, matRotulo, invalidate])
+
+  /* O primeiro desenho dos canvas sai antes da webfont chegar, com a
+   * fonte de reserva (ou um negrito sintetizado). Quando os pesos que o
+   * rótulo e a etiqueta usam carregam, redesenha uma vez com os últimos
+   * argumentos. O `ready` antes é porque a fonte vem de um @import: se a
+   * skin monta antes dele chegar, o load não acha @font-face nenhuma e
+   * resolve vazio na hora. Falhar aqui (offline) só mantém a reserva. */
+  useEffect(() => {
+    let vivo = true
+    if (!document.fonts) return undefined
+    document.fonts.ready.then(() => Promise.all([
+      document.fonts.load("600 15px 'JetBrains Mono'"),
+      document.fonts.load("700 76px 'JetBrains Mono'"),
+    ])).then(() => {
+      const args = ultimoRotulo.current
+      if (!vivo || !args) return
+      etiqueta.desenhar(args)
+      rotulo.desenhar(args)
+      invalidate()
+    }).catch(() => {})
+    return () => { vivo = false }
+  }, [etiqueta, rotulo, invalidate])
+
+  const comCapa = Boolean(arte)
+  const adesivos = useMemo(() => gerarLayout(semente, D, { comCapa }).map((a) => ({
     ...a,
     geometria: a.id === 'label'
       ? geometriaAdesivo(null, etiqueta.proporcao, a.escala)
       : geometriaAdesivo(atlas.celulas[a.id], 1, a.escala),
-  })), [semente, atlas, etiqueta])
+  })), [semente, atlas, etiqueta, comCapa])
   useEffect(() => () => adesivos.forEach((a) => a.geometria.dispose()), [adesivos])
-
-  /* etiqueta e encarte acompanham a faixa */
-  const np = env.np
-  const [capa, setCapa] = useState(null)
-  useEffect(() => {
-    let vivo = true
-    const url = np && np.artworkUrl
-    corDominante(url).then((acento) => {
-      if (!vivo) return
-      etiqueta.desenhar({ titulo: np ? np.title : '—', artista: np ? np.artist : '', acento })
-      invalidate()
-    })
-    if (!url) { setCapa(null); return () => { vivo = false } }
-    const loader = new THREE.TextureLoader()
-    loader.setCrossOrigin('anonymous')
-    loader.load(url, (t) => {
-      if (!vivo) { t.dispose(); return }
-      t.colorSpace = THREE.SRGBColorSpace
-      setCapa((antiga) => { if (antiga) antiga.dispose(); return t })
-      invalidate()
-    }, undefined, () => vivo && setCapa(null))
-    return () => { vivo = false }
-  }, [np && np.trackKey, np && np.artworkUrl, np && np.title, etiqueta, invalidate])
-  useEffect(() => () => capa && capa.dispose(), [capa])
 
   // nada tocando: estojo fechado
   const temFaixa = Boolean(np)
@@ -273,14 +338,16 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
     /* reação ao áudio: o grave estica a iridescência, o agudo acende o grão */
     g.grave += ((tocando ? f.bass : 0) - g.grave) * (1 - Math.exp(-dt * 10))
     g.agudo += ((tocando ? f.treble : 0) - g.agudo) * (1 - Math.exp(-dt * 12))
-    const v = VARIANTES[variante] || VARIANTES.holo
-    disco.material.iridescenceThicknessRange[1] = v.faixa[1] + g.grave * 650
+    disco.material.iridescenceThicknessRange[1] = V.aro.faixa[1] + g.grave * 650
     disco.uniforms.uTreble.value = Math.min(1, g.agudo * 2.2)
+    disco.uniforms.uGrave.value = g.grave
+    matRotulo.uniforms.uGrave.value = g.grave
 
     /* pulso da troca de linha da letra */
     const pulso = Math.exp(-((performance.now() - f.lineChangedAt) / 1000) * 6)
     matAdesivos.uniforms.uPulso.value = pulso
     matEtiqueta.emissiveIntensity = pulso * 0.35
+    matRotulo.uniforms.uPulso.value = pulso
 
     /* troca de disco: o atual sobe e sai, o novo desce e entra */
     let mexeTroca = false
@@ -290,11 +357,15 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
       const p = Math.min(1, troca.t / dur)
       const e = troca.fase === 'sai' ? p * p : 1 - (1 - p) * (1 - p)
       const fora = troca.fase === 'sai' ? e : 1 - e
+      // Z na frente de Y: o disco sobe do poço antes de deslizar, e passa
+      // por cima das paredes e nervuras em vez de atravessá-las
+      const fz = Math.min(1, fora * 4)
+      discoGrupo.current.position.z = Z.discoFundo + fz * 0.35
       discoGrupo.current.position.y = fora * 1.7
-      discoGrupo.current.position.z = Z.discoFundo + fora * 0.35
+      sombraDisco.m.opacity = 0.32 * (1 - fora)
       if (p >= 1) {
         if (troca.fase === 'sai') { troca.fase = 'entra'; troca.t = 0; controle.aplicarVariante() }
-        else { troca.fase = null; discoGrupo.current.position.y = 0; discoGrupo.current.position.z = Z.discoFundo }
+        else { troca.fase = null; discoGrupo.current.position.y = 0; discoGrupo.current.position.z = Z.discoFundo; sombraDisco.m.opacity = 0.32 }
       }
       mexeTroca = true
     }
@@ -321,19 +392,23 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
         </mesh>
       )}
 
+      <mesh geometry={geo.sombraDisco} material={sombraDisco.m} position={[cx + 0.008, -0.012, Z.encarte + 0.001]} />
       <mesh geometry={geo.hub} material={plastico.hub} position={[cx, 0, Z.hubFundo]} renderOrder={1} />
 
       <group ref={discoGrupo} position={[cx, 0, Z.discoFundo]}>
         <mesh ref={discoMesh} geometry={geo.disco} material={disco.material} userData={{ parte: 'disco' }} />
+        <mesh geometry={geo.rotulo} material={matRotulo.material} />
+        <mesh geometry={geo.bordaDisco} material={plastico.bordaDisco} renderOrder={2} />
         <mesh geometry={geo.miolo} material={plastico.miolo} renderOrder={2} />
-        {(VARIANTES[variante] || VARIANTES.holo).adesivos && adesivos.map((a, i) => (
+        {V.adesivos && adesivos.map((a, i) => (
           <mesh
             key={`${semente}:${i}`}
             geometry={a.geometria}
             material={a.id === 'label' ? matEtiqueta : matAdesivos.material}
-            position={[Math.cos(a.angulo) * a.raio, Math.sin(a.angulo) * a.raio, D.disco.espessura + 0.0008 + i * 0.0002]}
+            position={[Math.cos(a.angulo) * a.raio, Math.sin(a.angulo) * a.raio, D.disco.espessura + D.disco.rotulo.espessura + 0.0008 + i * 0.0002]}
             rotation={[0, 0, a.angulo + a.rotacao - Math.PI / 2]}
             scale={a.escala}
+            renderOrder={1}
           />
         ))}
       </group>
