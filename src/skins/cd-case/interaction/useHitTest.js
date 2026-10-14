@@ -8,6 +8,17 @@ import * as THREE from 'three'
  * click-through da janela — o App pergunta, a cada movimento do mouse, se
  * o cursor está sobre o estojo; fora dele, os cliques atravessam para o
  * app de trás (canal `window:hit-test`).
+ *
+ * Por isso os alvos são procurações baratas e invisíveis (uma caixa para o
+ * estojo, uma para a tampa, um círculo para o disco; ~150 triângulos), não
+ * as malhas de verdade, que somam ~25 mil. Cada uma diz o que é em
+ * `userData.parte`, e a ordem de prioridade é:
+ * - a tampa, se for a primeira coisa no caminho (fechada, ela cobre tudo:
+ *   o clique abre);
+ * - o disco, se estiver em qualquer ponto do caminho (aberta, a caixa do
+ *   estojo vem antes dele, mas quem quer o disco é o scratch e o duplo
+ *   clique — e assim o miolo claro também conta como disco);
+ * - senão, a bandeja.
  */
 export function useHitTest({ gl, camera, alvos, registrar }) {
   const raio = useMemo(() => new THREE.Raycaster(), [])
@@ -19,8 +30,10 @@ export function useHitTest({ gl, camera, alvos, registrar }) {
     ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1)
     raio.setFromCamera(ndc, camera)
     const objetos = alvos().filter(Boolean)
-    const hit = raio.intersectObjects(objetos, false)[0]
-    return hit ? hit.object.userData.parte || 'bandeja' : null
+    const hits = raio.intersectObjects(objetos, false)
+    if (!hits.length) return null
+    if (hits[0].object.userData.parte === 'tampa') return 'tampa'
+    return hits.some((h) => h.object.userData.parte === 'disco') ? 'disco' : 'bandeja'
   }, [gl, camera, alvos, raio, ndc])
 
   useEffect(() => {

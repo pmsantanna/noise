@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
+import { Environment, Lightformer } from '@react-three/drei'
 
 import { CASE_DIMENSIONS, camadas } from './dimensions'
 import { VARIANTES } from './variants'
@@ -79,6 +79,11 @@ function achatar(alvo, fonte, ox, oy, fracEsp) {
 }
 
 const NIVEIS = ['low', 'medium', 'high']
+// qualidade Automática: média de 90 quadros seguidos; acima de 24 ms desce
+// um nível, abaixo de 12 ms sobe um, e entre duas mudanças, no mínimo 5 s.
+// Intervalos acima de 250 ms não contam: janela escondida, compilação de
+// shader, o sistema engasgando — nada disso é o custo do quadro
+const MONITOR = { quadros: 90, tetoMs: 250, desceMs: 24, sobeMs: 12, esperaMs: 5000 }
 const DPR = { low: [1, 1], medium: [1, 1.5], high: [1, 2] }
 const AMBIENTE = { low: 64, medium: 128, high: 256 }
 
@@ -121,16 +126,16 @@ function Luz({ qualidade }) {
 /* --------------------------------------------------------------------
  * A cena
  * ------------------------------------------------------------------ */
-function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pausado, semente, onInteracao }) {
+function Cena({ frameRef, env, qualidade, autoQualidade, onCair, onSubir, tampa, controle, variante, encarte, pausado, semente, onInteracao }) {
   const { gl, camera, invalidate } = useThree()
 
   const raiz = useRef()
   const pivo = useRef()
   const discoGrupo = useRef()
   const tampaMesh = useRef()
-  const bandejaMesh = useRef()
-  const paredesMesh = useRef()
-  const discoMesh = useRef()
+  const proxyEstojo = useRef()
+  const proxyTampa = useRef()
+  const proxyDisco = useRef()
 
   /* geometria: criada uma vez, liberada no desmonte. A tampa vem em duas
    * (chapa e detalhes): cada uma vira um mesh, e as duas são liberadas */
@@ -149,9 +154,21 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
       bordaDisco: geometriaBordaDisco(D),
       sombraDisco: new THREE.PlaneGeometry(1.36, 1.36),
       encarte: new THREE.PlaneGeometry(D.encarte.largura, D.encarte.altura),
+      // as procurações do hit-test (ver useHitTest): a caixa do estojo, a
+      // da tampa no espaço do pivô (a placa com folga para o aro) e o disco
+      // inteiro, do furo à borda, na altura do rótulo
+      proxyEstojo: new THREE.BoxGeometry(D.largura, D.altura, D.espessura),
+      proxyTampa: new THREE.BoxGeometry(D.largura, D.altura, D.tampa + 0.006)
+        .translate(D.largura / 2, 0, Z.tampaFundo + D.tampa / 2 - Z.dobradicaZ),
+      proxyDisco: new THREE.CircleGeometry(D.disco.raio, 48)
+        .translate(0, 0, D.disco.espessura + D.disco.rotulo.espessura),
     }
   }, [])
   useEffect(() => () => Object.values(geo).forEach((g) => g.dispose()), [geo])
+  // as procurações nunca são desenhadas (visible false); o material só
+  // existe porque o raycast do Mesh lê o `side` dele
+  const matProxy = useMemo(() => new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), [])
+  useEffect(() => () => matProxy.dispose(), [matProxy])
 
   /* materiais do plástico: dependem da qualidade. Um shader só para todos;
    * o que muda por peça (alfa mínimo, corpo cinza, sulcos...) é uniform */
@@ -343,8 +360,10 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
   const sombraRef = useRef()
   const sombraTampaRef = useRef()
 
-  /* gestos e hit-test */
-  const alvos = useCallback(() => [tampaMesh.current, bandejaMesh.current, paredesMesh.current, discoMesh.current], [])
+  /* gestos e hit-test: só nas procurações. O App chama o hit-test a cada
+   * movimento do mouse (click-through), e as malhas de verdade passam de
+   * 25 mil triângulos */
+  const alvos = useCallback(() => [proxyEstojo.current, proxyTampa.current, proxyDisco.current], [])
   const pick = useHitTest({ gl, camera, alvos, registrar: env.setHitTest })
 
   const centroDisco = useCallback(() => {
@@ -386,11 +405,39 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
   /* o quadro */
   const giro = useRef({ w: 0, ultimaFaixa: -1, grave: 0, agudo: 0 })
   const troca = controle.troca
+  const monitor = useRef(null)
+  if (!monitor.current) monitor.current = { ult: 0, soma: 0, n: 0, mudou: performance.now() }
 
   useFrame((_s, dtBruto) => {
     const dt = Math.min(0.05, dtBruto)
     const f = frameRef.current
     const g = giro.current
+
+    /* Qualidade Automática. O PerformanceMonitor do drei fazia média de
+     * quadros por segundo — sob demanda e com a música pausada, os quadros
+     * esparsos do hover davam bem menos de 1 fps, ele baixava a qualidade
+     * e, depois de três idas e vindas, prendia na Baixa para sempre (DPR 1,
+     * ambiente de 64 px, sem clearcoat). Aqui só contam intervalos entre
+     * quadros seguidos: os que vêm de um quadro que pediu o próximo
+     * (`animando`). Ficar parado não parece lentidão — e, ao contrário de
+     * um corte fixo em 50 ms, uma GPU que só faz 15 fps ainda é medida e
+     * desce de nível. */
+    if (autoQualidade) {
+      const m = monitor.current
+      const agora = performance.now()
+      const iv = agora - m.ult
+      if (animando.current && iv < MONITOR.tetoMs) { m.soma += iv; m.n++ }
+      m.ult = agora
+      if (m.n >= MONITOR.quadros) {
+        const ms = m.soma / m.n
+        if (agora - m.mudou > MONITOR.esperaMs) {
+          if (ms > MONITOR.desceMs) { onCair(); m.mudou = agora }
+          else if (ms < MONITOR.sobeMs) { onSubir(); m.mudou = agora }
+        }
+        m.soma = 0
+        m.n = 0
+      }
+    }
 
     const mexeGesto = drag.step(dt)
     const mexeTampa = tampa.step(dt)
@@ -452,7 +499,14 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
 
     /* troca de disco: o atual sobe e sai, o novo desce e entra */
     let mexeTroca = false
-    if (troca.fase && discoGrupo.current) {
+    if (troca.fase === 'sai' && tampa.estado.x < 0.85) {
+      /* A saída espera a tampa: com a mola, o disco chegava ao plano da
+       * tampa (~0,12 s) com ela só 35% aberta e passava através dela. Se a
+       * fecharam no meio da espera, a troca desiste (senão ficaria
+       * esperando, e travando outras trocas, até alguém abrir de novo). */
+      if (tampa.aberta()) mexeTroca = true
+      else { troca.fase = null; troca.proxima = null }
+    } else if (troca.fase && discoGrupo.current) {
       troca.t += dt
       const dur = troca.fase === 'sai' ? TROCA_SAI : TROCA_ENTRA
       const p = Math.min(1, troca.t / dur)
@@ -489,9 +543,10 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
     <mesh ref={sombraRef} geometry={sombra.g} material={sombra.m} renderOrder={-2} matrixAutoUpdate={false} frustumCulled={false} />
     <mesh ref={sombraTampaRef} geometry={sombra.gt} material={sombra.mt} renderOrder={-2} matrixAutoUpdate={false} frustumCulled={false} />
     <group ref={raiz}>
-      <mesh ref={bandejaMesh} geometry={geo.fundo} material={plastico.fundo} userData={{ parte: 'bandeja' }} renderOrder={-1} />
+      <mesh geometry={geo.fundo} material={plastico.fundo} renderOrder={-1} />
       <mesh geometry={geo.bandeja} material={plastico.bandejaTras} renderOrder={1.9} />
-      <mesh ref={paredesMesh} geometry={geo.bandeja} material={plastico.bandeja} userData={{ parte: 'bandeja' }} renderOrder={2} />
+      <mesh geometry={geo.bandeja} material={plastico.bandeja} renderOrder={2} />
+      <mesh ref={proxyEstojo} geometry={geo.proxyEstojo} material={matProxy} userData={{ parte: 'bandeja' }} visible={false} />
 
       {/* o encarte, atrás da placa do fundo: só com capa */}
       {encarte && matEncarte && (
@@ -502,7 +557,8 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
       <mesh geometry={geo.hub} material={plastico.hub} position={[cx, 0, Z.hubFundo]} renderOrder={1} />
 
       <group ref={discoGrupo} position={[cx, 0, Z.discoFundo]}>
-        <mesh ref={discoMesh} geometry={geo.disco} material={disco.material} userData={{ parte: 'disco' }} />
+        <mesh geometry={geo.disco} material={disco.material} />
+        <mesh ref={proxyDisco} geometry={geo.proxyDisco} material={matProxy} userData={{ parte: 'disco' }} visible={false} />
         <mesh geometry={geo.rotulo} material={matRotulo.material} />
         <mesh geometry={geo.bordaDisco} material={plastico.bordaDisco} renderOrder={2} />
         <mesh geometry={geo.miolo} material={plastico.miolo} renderOrder={2} />
@@ -524,8 +580,9 @@ function Cena({ frameRef, env, qualidade, tampa, controle, variante, encarte, pa
       <mesh geometry={geo.dobradica} material={plastico.dobradica} position={[-D.largura / 2 + D.dobradica.recuo, 0, Z.dobradicaZ]} renderOrder={2} />
 
       <group ref={pivo} position={[-D.largura / 2, 0, Z.dobradicaZ]}>
-        <mesh ref={tampaMesh} geometry={geo.tampaPlaca} material={plastico.tampaPlaca} userData={{ parte: 'tampa' }} renderOrder={3} />
+        <mesh ref={tampaMesh} geometry={geo.tampaPlaca} material={plastico.tampaPlaca} renderOrder={3} />
         <mesh geometry={geo.tampaDetalhes} material={plastico.tampaDetalhes} renderOrder={3} />
+        <mesh ref={proxyTampa} geometry={geo.proxyTampa} material={matProxy} userData={{ parte: 'tampa' }} visible={false} />
       </group>
     </group>
     </>
@@ -539,11 +596,27 @@ export default function CdCaseSkin({ frameRef, env }) {
   const { settings, setSettings } = env
   const { gl2 } = suporteWebGL()
 
-  // qualidade: a pedida, ou a que o PerformanceMonitor achar (Automática);
+  // qualidade: a pedida, ou a que o monitor da cena achar (Automática);
   // sem WebGL2, sempre a baixa
   const [nivelAuto, setNivelAuto] = useState('medium')
   const pedida = settings.quality || 'auto'
-  const qualidade = !gl2 ? 'low' : pedida === 'auto' ? nivelAuto : pedida
+  const autoQualidade = gl2 && pedida === 'auto'
+  const qualidade = !gl2 ? 'low' : autoQualidade ? nivelAuto : pedida
+  /* Um nível que não aguentou vira teto: não sobe de novo para ele. Numa
+   * tela de 120 Hz a Média roda a ~8 ms e pediria a Alta; se a Alta passa
+   * de 24 ms, sem o teto a qualidade trocaria a cada 5 s, para sempre. */
+  const tetoAuto = useRef(NIVEIS.length - 1)
+  const cairAuto = useCallback(() => {
+    const i = NIVEIS.indexOf(nivelAuto)
+    if (i <= 0) return
+    tetoAuto.current = i - 1
+    setNivelAuto(NIVEIS[i - 1])
+  }, [nivelAuto])
+  const subirAuto = useCallback(() => {
+    const i = NIVEIS.indexOf(nivelAuto)
+    if (i >= tetoAuto.current) return
+    setNivelAuto(NIVEIS[i + 1])
+  }, [nivelAuto])
 
   const tampa = useLidToggle()
   const [aberta, setAberta] = useState(false)
@@ -614,19 +687,14 @@ export default function CdCaseSkin({ frameRef, env }) {
           invalidar.current = invalidate
         }}
       >
-        {pedida === 'auto' && gl2 && (
-          <PerformanceMonitor
-            flipflops={3}
-            onDecline={() => setNivelAuto((n) => NIVEIS[Math.max(0, NIVEIS.indexOf(n) - 1)])}
-            onIncline={() => setNivelAuto((n) => NIVEIS[Math.min(2, NIVEIS.indexOf(n) + 1)])}
-            onFallback={() => setNivelAuto('low')}
-          />
-        )}
         <Luz qualidade={qualidade} />
         <Cena
           frameRef={frameRef}
           env={env}
           qualidade={qualidade}
+          autoQualidade={autoQualidade}
+          onCair={cairAuto}
+          onSubir={subirAuto}
           tampa={tampa}
           controle={controle}
           variante={variante}
