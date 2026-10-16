@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createBands } from './bands'
+import { createSampler } from '../../noise-core/sampler.js'
 
 const FFT = 2048
 
@@ -17,18 +17,13 @@ export default function useAnalyser() {
   const streamRef = useRef(null)
   const elRef = useRef(null)
 
-  const freqRef = useRef(null)
-
   // uma única divisão de faixas alimenta o orbe e a barra de espectro —
   // é o que garante que a célula e a barra acendam juntas
-  const bands = useMemo(() => createBands(), [])
+  const sampler = useMemo(() => createSampler(), [])
+  const bands = sampler.bands
 
-  const metrics = useRef({
-    level: 0,   // energia média, 0..1
-    bass: 0,    // 20–200 Hz, 0..1
-    tone: 0.5,  // centroide espectral normalizado, 0..1
-    peak: 0,    // frequência dominante em Hz
-  })
+  // nível, grave, centroide e pico; em ref porque mudam 60x por segundo
+  const metrics = useMemo(() => ({ current: sampler.metrics }), [sampler])
 
   const [source, setSource] = useState(null)   // 'system' | 'file' | null
   const [label, setLabel] = useState('')
@@ -42,11 +37,11 @@ export default function useAnalyser() {
       a.fftSize = FFT
       a.smoothingTimeConstant = 0.72
       analyserRef.current = a
-      freqRef.current = new Uint8Array(a.frequencyBinCount)
+      sampler.setAnalyser(a)
     }
     if (ctxRef.current.state === 'suspended') ctxRef.current.resume()
     return ctxRef.current
-  }, [])
+  }, [sampler])
 
   const teardown = useCallback(() => {
     if (streamRef.current) {
@@ -116,62 +111,15 @@ export default function useAnalyser() {
     teardown()
     setSource(null)
     setLabel('')
-    bands.silence()
-    metrics.current.level = 0
-    metrics.current.bass = 0
-  }, [teardown, bands])
+    sampler.silence()
+  }, [teardown, sampler])
 
   /**
    * Uma leitura por frame. Chamada pelo loop do orbe; a barra de espectro
-   * só consome o resultado.
+   * só consome o resultado. A conta mora no noise-core, que a demo web
+   * também usa.
    */
-  const sample = useCallback(() => {
-    const a = analyserRef.current
-    const m = metrics.current
-    if (!a) return m
-
-    const freq = freqRef.current
-    a.getByteFrequencyData(freq)
-
-    const ctx = ctxRef.current
-    bands.read(freq, ctx.sampleRate)
-
-    const nyquist = ctx.sampleRate / 2
-    const binHz = nyquist / freq.length
-
-    let sum = 0
-    let weighted = 0
-    let bassSum = 0
-    let bassBins = 0
-    let peakVal = 0
-    let peakBin = 0
-
-    for (let i = 0; i < freq.length; i++) {
-      const v = freq[i]
-      sum += v
-      weighted += v * i
-      if (v > peakVal) { peakVal = v; peakBin = i }
-      const hz = i * binHz
-      if (hz >= 20 && hz <= 200) { bassSum += v; bassBins++ }
-    }
-
-    const level = sum / (freq.length * 255)
-    const bass = bassBins ? bassSum / (bassBins * 255) : 0
-
-    // centroide: onde está o "centro de massa" do espectro
-    const centroidBin = sum > 0 ? weighted / sum : freq.length * 0.25
-    const centroidHz = centroidBin * binHz
-    const tone = Math.min(1, Math.max(0,
-      (Math.log2(Math.max(centroidHz, 200)) - Math.log2(200)) / (Math.log2(8000) - Math.log2(200))
-    ))
-
-    m.level += (level - m.level) * 0.25
-    m.bass += (bass - m.bass) * 0.35
-    m.tone += (tone - m.tone) * 0.06
-    m.peak = Math.round(peakBin * binHz)
-
-    return m
-  }, [bands])
+  const sample = sampler.sample
 
   useEffect(() => () => teardown(), [teardown])
 

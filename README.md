@@ -211,7 +211,7 @@ The facing term is therefore computed per vertex, as the dot product of the view
 
 ## Tuning
 
-The knobs live in `shellU` inside `src/components/Orb.jsx`:
+The knobs live in `createUniforms()` inside `noise-core/orbMaterial.js`:
 
 | Uniform | Default | What it changes |
 |---|---|---|
@@ -226,11 +226,11 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 | `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |
 | `uDeep` / `uBright` | from the theme | Ends of the spectrum gradient, set per frame rather than at mount |
 
-`BAND_COUNT` in `src/audio/bands.js` sets both the cell count and the bar count. 64 reads well at this size; past ~128 the cells get too small to tell apart in a 320 px window.
+`BAND_COUNT` in `noise-core/bands.js` sets both the cell count and the bar count. 64 reads well at this size; past ~128 the cells get too small to tell apart in a 320 px window.
 
-`K` in `src/components/voronoi.js` is how many bands each vertex averages — 6. Lower is more faceted and more literal about the spectrum; higher is smoother and vaguer. Below 3 the creases start coming back. It went from 4 to 6 because a loud narrow band — a kick drum is exactly that — pushed only its immediate neighbourhood and raised a cone; a wider neighbourhood turns the same peak into a dome.
+`K` in `noise-core/voronoi.js` is how many bands each vertex averages — 6. Lower is more faceted and more literal about the spectrum; higher is smoother and vaguer. Below 3 the creases start coming back. It went from 4 to 6 because a loud narrow band — a kick drum is exactly that — pushed only its immediate neighbourhood and raised a cone; a wider neighbourhood turns the same peak into a dome.
 
-Mesh density is not a constant — `detailFor()` in `Orb.jsx` derives it from how many device pixels the orb actually has to fill, so the triangles keep the same size on screen at every window size. A fixed subdivision that looks right at one size overshoots at another: the edges land closer together than a pixel, each fades out on its own, and the whole thing reads as grain rather than mesh.
+Mesh density is not a constant — `detailFor()` in `noise-core/createOrb.js` derives it from how many device pixels the orb actually has to fill, so the triangles keep the same size on screen at every window size. A fixed subdivision that looks right at one size overshoots at another: the edges land closer together than a pixel, each fades out on its own, and the whole thing reads as grain rather than mesh.
 
 ---
 
@@ -300,22 +300,43 @@ electron/
   lyrics.js     LRC parsing, track matching
   lyricsClient.js  LRCLIB requests: classify, retry, cache, per-track cancel
   rede.js       main-process fetch, out through Chromium
+noise-core/     the orb with no React and no Electron — see below
+  createOrb.js    scene, camera, render loop, sources, crossfade, dispose
+  orbMaterial.js  every shader, the uniforms, the skin table
+  voronoi.js      seeds, per-vertex cell assignment, band texture
+  bands.js        log-spaced band splitting, shared by orb and strip
+  sampler.js      AnalyserNode → bands + level / bass / centroid / peak
+  procedural.js   fake bands for when nothing is playing (web demo)
+  spectrum.js     the 64 bands as bars, on a 2D canvas
+  palette.js      '#hex', 0xhex or [r, g, b] → the two gradient ends
 src/
   App.jsx       widget shell and controls
   styles.js     tokens and CSS
   audio/
-    bands.js         log-spaced band splitting, shared by orb and strip
-    useAnalyser.js   capture, FFT, level / bass / centroid
+    useAnalyser.js   capture and sources; the per-frame read is noise-core's sampler
   components/
-    voronoi.js     seeds, per-vertex cell assignment, band texture
-    Orb.jsx        icosahedron, per-cell displacement, all four skins
-    Spectrum.jsx   the same 64 bands as bars
+    Orb.jsx        thin wrapper: mounts createOrb, passes theme and skin
+    Spectrum.jsx   thin wrapper over drawSpectrum
     Lyrics.jsx     the words, on a local clock re-anchored by each poll
+core-demo.html  the core alone in an empty page, procedural mode — /core-demo.html under `npm run dev`
 docs/
   now-playing.md   how detection, the Web fallback and lyric states fit together
 test/
   lyricsClient.test.js   classify, backoff, retry and cancel — `npm test`
 ```
+
+`noise-core/` is the part that also runs on the web. The portfolio site copies the folder as-is into its own `src/vendor/noise-core/`, with the commit hash it came from, and drives the same shaders from a plain `<audio>` element. Nothing in it may import React, Electron or the preload bridge — `test/noiseCore.test.js` fails if something does. The contract:
+
+```js
+const orb = createOrb({ container, theme, skin, quality })
+orb.setSource(analyserNode)   // or { bands, sample() }, or null for procedural
+orb.start(); orb.stop()
+orb.resize(w, h)
+orb.setTheme({ deep, bright }) // or (seconds) => ({ deep, bright })
+orb.dispose()                  // geometry, materials, texture, renderer and the WebGL context
+```
+
+Switching between a real source and the procedural idle is a 400 ms crossfade on the CPU, before the band texture is written, so the strip and the orb see the same blended numbers. The desktop app is born with a source and never passes null, so the blend sits at exactly 1 and the numbers reaching the GPU are the sampler's own.
 
 Audio metrics live in refs, not React state — they change sixty times a second and only the render loop reads them. Only the Hz readout crosses into React, and it does so on a timer.
 

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>noise-core · procedural</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0c0e; }
+      #orb { width: 320px; height: 300px; margin: 40px auto 0; }
+      #bars { display: block; width: 288px; height: 34px; margin: 0 auto; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Prova de que o núcleo roda sozinho: HTML vazio, sem React, sem
+      Electron, sem áudio. `npm run dev` e abra /core-demo.html.
+    -->
+    <div id="orb"></div>
+    <canvas id="bars"></canvas>
+    <script type="module">
+      import { createOrb, drawSpectrum } from './noise-core/index.js'
+
+      const bars = document.getElementById('bars')
+      const ctx = bars.getContext('2d')
+      const dpr = Math.min(window.devicePixelRatio, 2)
+      bars.width = bars.clientWidth * dpr
+      bars.height = bars.clientHeight * dpr
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+
+      const orb = createOrb({
+        container: document.getElementById('orb'),
+        theme: { deep: '#9d5cf0', bright: '#84dff2' },
+        onFrame: (o) => drawSpectrum(ctx, bars.clientWidth, bars.clientHeight, o.bands.values, o.palette),
+      })
+      orb.setSource(null)
+      orb.start()
+      window.orb = orb
+    </script>
+  </body>
+</html>
