@@ -170,7 +170,7 @@ The full map — sources, IPC contracts, states and edge cases — is in [`docs/
 
 Every skin is a component that receives the same frame: `{ np, positionMs, bands, bass, treble, lyricLineChanged, … }`. It sits in a ref that one loop in `App` updates outside React — read the analyser once, extrapolate the position, find the active line — and each skin reads it inside its own render loop, so nothing re-renders at 60 fps. Switching skins touches neither capture nor lyrics nor IPC: the old one cross-fades out over 300 ms, the window animates to the new one's size, and the outgoing skin disposes its own geometry and textures.
 
-- **Orb** — the sphere above, in its three styles: Wireframe, Hexcore, Sigil. It keeps its own three.js renderer rather than becoming a React Three Fiber component: the contract is to read the frame ref and never re-render per frame, and it already does exactly that. With no WebGL at all it falls back to a 2D ring drawn from the same bands.
+- **Orb** — the sphere above, in its three styles: Wireframe, Hexcore, Sigil. It keeps its own three.js renderer (`createOrb` in `noise-core/`) rather than becoming a React Three Fiber component: the contract is to read the frame ref and never re-render per frame, and it already does exactly that. With no WebGL at all it falls back to a 2D ring drawn from the same bands.
 - **CD Case** — below.
 - **Lyrics** — only words: more lines, wrapping, in place of the skin.
 
@@ -207,7 +207,9 @@ On hover, a pill under the case shows four discs — **Holo** (stickers, the def
 
 **Clicks go through the empty space.** On every pointer move the renderer raycasts against the case. Over it, or over a control, the window captures the mouse. Anywhere else it calls `setIgnoreMouseEvents(true, { forward: true })`, so clicking around the case reaches whatever is behind it. Native drag regions and click-through do not mix, because the renderer gets no pointer events over a drag region. So in this skin the window is moved by hand, from the strip and the readout.
 
-**Idle GPU is idle.** `frameloop="demand"`: frames are requested only while something moves — the disc turning, the lid spring, inertia, the hover tilt, a line-change pulse. Paused and untouched, nothing is drawn. Quality is *Automatic* by default: drei's `PerformanceMonitor` steps between High, Medium and Low (device pixel ratio up to 1.5, environment resolution, contact-shadow resolution). Low drops the transmission pass for 25% opacity plus reflections. Without WebGL2 the skin starts at Low, and without WebGL at all it falls back to the 2D orb.
+**Idle GPU is idle.** `frameloop="demand"`: frames are requested only while something moves — the disc turning, the lid spring, inertia, the hover tilt, a line-change pulse. Paused and untouched, nothing is drawn. Quality is *Automatic* by default: the skin averages 90 consecutive frames and steps between High, Medium and Low (device pixel ratio, environment resolution); a level that could not hold becomes a ceiling.
+
+**One case, two hosts.** Everything that makes the case — geometry, materials, stickers, label, shadows, the disc's spin, the disc swap and the light — is `createCdCaseScene` in `noise-core/cd-case/`, in plain three.js. The app hosts it inside React Three Fiber (`CdCaseSkin.jsx` keeps the canvas, quality, hint and disc bar); the portfolio's web demo hosts the same scene with `createCdCase`, its own renderer and no React. The light used to be drei's `<Environment>` with `<Lightformer>`s; it is now the same rectangles rendered once into a cubemap by `criarAmbiente`, so drei is no longer a dependency. Low drops the transmission pass for 25% opacity plus reflections. Without WebGL2 the skin starts at Low, and without WebGL at all it falls back to the 2D orb.
 
 ---
 
@@ -275,7 +277,7 @@ The facing term is therefore computed per vertex, as the dot product of the view
 
 ## Tuning
 
-The knobs live in `shellU` inside `src/components/Orb.jsx`:
+The knobs live in `createUniforms()` inside `noise-core/orbMaterial.js`:
 
 | Uniform | Default | What it changes |
 |---|---|---|
@@ -290,11 +292,11 @@ The knobs live in `shellU` inside `src/components/Orb.jsx`:
 | `uBack` | `0.18` | Brightness the far hemisphere keeps. Raise it for a denser, more tangled orb; at `1.0` the two hemispheres stack and the overlap turns to mush |
 | `uDeep` / `uBright` | from the theme | Ends of the spectrum gradient, set per frame rather than at mount |
 
-`BAND_COUNT` in `src/audio/bands.js` sets both the cell count and the bar count. 64 reads well at this size; past ~128 the cells get too small to tell apart in a 320 px window.
+`BAND_COUNT` in `noise-core/bands.js` sets both the cell count and the bar count. 64 reads well at this size; past ~128 the cells get too small to tell apart in a 320 px window.
 
-`K` in `src/components/voronoi.js` is how many bands each vertex averages — 6. Lower is more faceted and more literal about the spectrum; higher is smoother and vaguer. Below 3 the creases start coming back. It went from 4 to 6 because a loud narrow band — a kick drum is exactly that — pushed only its immediate neighbourhood and raised a cone; a wider neighbourhood turns the same peak into a dome.
+`K` in `noise-core/voronoi.js` is how many bands each vertex averages — 6. Lower is more faceted and more literal about the spectrum; higher is smoother and vaguer. Below 3 the creases start coming back. It went from 4 to 6 because a loud narrow band — a kick drum is exactly that — pushed only its immediate neighbourhood and raised a cone; a wider neighbourhood turns the same peak into a dome.
 
-Mesh density is not a constant — `detailFor()` in `Orb.jsx` derives it from how many device pixels the orb actually has to fill, so the triangles keep the same size on screen at every window size. A fixed subdivision that looks right at one size overshoots at another: the edges land closer together than a pixel, each fades out on its own, and the whole thing reads as grain rather than mesh.
+Mesh density is not a constant — `detailFor()` in `noise-core/createOrb.js` derives it from how many device pixels the orb actually has to fill, so the triangles keep the same size on screen at every window size. A fixed subdivision that looks right at one size overshoots at another: the edges land closer together than a pixel, each fades out on its own, and the whole thing reads as grain rather than mesh.
 
 ---
 
@@ -402,6 +404,21 @@ sidecar/
 shared/
   themes.json     palettes, read by the renderer and the tray
   skins.json      skin names, sizes and lyrics placement
+noise-core/        the visuals with no React and no Electron — the web demo copies this folder
+  createOrb.js       the orb: scene, loop, sources, crossfade, dispose
+  orbMaterial.js     every orb shader, the uniforms, the style table
+  voronoi.js, bands.js, sampler.js, procedural.js, spectrum.js, palette.js
+  cd-case/
+    scene.js         the whole case as one three.js scene: createCdCaseScene
+    createCdCase.js  the case with its own renderer and loop, for a plain page
+    environment.js   the lightformer cubemap and the two real lights
+    dimensions.js    CASE_DIMENSIONS
+    variants.js      Holo, Prata, Rosa, Opala
+    geometry/        tray, lid, hinge, hub, disc
+    materials/       plastic (+ low-quality fallback), holographic disc
+    stickers/        designs, atlas, seeded layout, dynamic label
+    interaction/     lid spring, drag/inertia/zoom/scratch, hit-test
+core-demo.html     both skins in an empty page, no React — /core-demo.html under `npm run dev`
 src/
   App.jsx         shell, the per-frame loop, controls, sizing, hit-test
   styles.js       tokens and CSS
@@ -413,17 +430,12 @@ src/
   skins/
     index.js           the SkinDefinition registry
     SkinHost.jsx       cross-fade between skins
-    orb/               the orb (Voronoi, all three styles) and its 2D fallback
+    orb/               thin wrapper over createOrb, and the 2D fallback
     lyrics/            the words-only skin
     cd-case/
-      CdCaseSkin.jsx   scene, quality, hint, disc bar
-      dimensions.js    CASE_DIMENSIONS
-      geometry/        tray, lid, hinge, hub, disc
-      materials/       plastic (+ low-quality fallback), holographic disc
-      stickers/        designs, atlas, seeded layout, dynamic label
-      interaction/     lid spring, drag/inertia/zoom/scratch, hit-test
+      CdCaseSkin.jsx   R3F canvas hosting createCdCaseScene; quality, hint
+      interaction/     React hooks over noise-core's lid, drag and hit-test
       DiscBar.jsx      the disc bar
-      variants.js      Holo, Prata, Rosa, Opala
 docs/
   now-playing.md   sources, contracts, states and edge cases
 test/              `npm test` — normalize table, sessions, matching, cache,
@@ -444,4 +456,4 @@ Themes live in `shared/themes.json`, not in a module, because the tray menu need
 
 ## Stack
 
-Electron 31 · React 18 · Three.js · React Three Fiber + drei (CD Case) · Vite · Web Audio API · .NET 10 (SMTC sidecar)
+Electron 31 · React 18 · Three.js · React Three Fiber (CD Case host) · Vite · Web Audio API · .NET 10 (SMTC sidecar)

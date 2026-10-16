@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>noise-core · procedural</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0c0e; }
+      body { display: flex; justify-content: center; align-items: flex-start; gap: 40px; padding-top: 40px; }
+      #orb { width: 320px; height: 300px; }
+      #bars { display: block; width: 288px; height: 34px; margin: 0 16px; }
+      #cd { width: 420px; height: 420px; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Prova de que o núcleo roda sozinho: HTML vazio, sem React, sem
+      Electron, sem áudio — o orbe no modo procedural e a CD Case (clique
+      para abrir, arraste para girar). `npm run dev` e abra /core-demo.html.
+    -->
+    <div><div id="orb"></div><canvas id="bars"></canvas></div>
+    <div id="cd"></div>
+    <script type="module">
+      import { createOrb, drawSpectrum } from './noise-core/index.js'
+
+      const bars = document.getElementById('bars')
+      const ctx = bars.getContext('2d')
+      const dpr = Math.min(window.devicePixelRatio, 2)
+      bars.width = bars.clientWidth * dpr
+      bars.height = bars.clientHeight * dpr
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+
+      const orb = createOrb({
+        container: document.getElementById('orb'),
+        theme: { deep: '#9d5cf0', bright: '#84dff2' },
+        onFrame: (o) => drawSpectrum(ctx, bars.clientWidth, bars.clientHeight, o.bands.values, o.palette),
+      })
+      orb.setSource(null)
+      orb.start()
+      window.orb = orb
+
+      // a CD Case vem de uma entrada própria: quem só quer o orbe não a carrega
+      const { createCdCase } = await import('./noise-core/cd-case/index.js')
+      const quadro = { np: { title: 'core-demo', artist: 'noise-core' }, playing: true,
+        level: 0.3, bass: 0.3, treble: 0.2, lineChangedAt: -1e9, trackChangedAt: -1e9 }
+      const cd = createCdCase({ container: document.getElementById('cd'), frame: () => quadro, quality: 'medium' })
+      cd.setFaixa(quadro.np)
+      cd.start()
+      window.cd = cd
+    </script>
+  </body>
+</html>

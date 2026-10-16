@@ -1,4 +1,4 @@
-import { ORDEM_VARIANTES, VARIANTES } from './variants'
+import { ORDEM_VARIANTES, VARIANTES } from '../../../noise-core/cd-case/variants.js'
 
 /**
  * A pílula embaixo do estojo, que só aparece no hover: os quatro discos,
