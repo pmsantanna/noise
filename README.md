@@ -4,6 +4,25 @@ A transparent CD case that sits in the corner of your screen, spins with whateve
 
 Not a full-screen visualizer — a small desktop object. Frameless, transparent, always on top. There are no buttons in the window: just the case and the lyrics. Every option lives in the tray menu.
 
+| | | |
+|---|---|---|
+| ![The closed case with synced lyrics under it](docs/img/case.png) | ![The case open, with the album artwork on the disc](docs/img/open.png) | ![The Lyrics skin: only the words](docs/img/lyrics.png) |
+| The case, with the lyrics under it | Open, with the album artwork on the disc | The *Lyrics* skin |
+
+![The four discs: Holo, Silver, Rose and Opal](docs/img/discs.png)
+
+*The four discs: Holo, Silver, Rose and Opal. The track and lyrics in the screenshots are made up.*
+
+---
+
+## Installing
+
+Download `Noise-Setup-x.y.z.exe` from the [Releases](https://github.com/pmsantanna/noise/releases) page and run it. It needs 64-bit Windows 10 1809 or later, installs for the current user without asking for administrator rights, and brings everything with it: no Node or .NET required.
+
+The installer is not code-signed, so Windows SmartScreen may show *Windows protected your PC*. *More info → Run anyway* continues.
+
+Noise lives in the notification area, next to the clock. Right-click its icon for the menu.
+
 ---
 
 ## Now playing, from any player
@@ -167,6 +186,20 @@ To package a Windows installer (builds the sidecar too and ships it in `resource
 ```bash
 npm run package
 ```
+
+The installer lands in `release/`. Run it on Windows: on Linux it needs a working 32-bit Wine.
+
+GitHub does the same on a Windows machine (`.github/workflows/windows.yml`). Every push that touches the app builds the installer, installs it, opens the app and keeps the `.exe` as an artifact of the run. To make a release, raise `version` in `package.json`, merge, and push the matching tag:
+
+```bash
+git tag v0.3.0
+```
+
+```bash
+git push origin v0.3.0
+```
+
+That creates a **draft** release with the installer attached. Try it, then publish the draft.
 
 The app was renamed to Noise. On first launch under the new name, `spotify.json`, the settings and the lyrics cache are copied from the old data folder if they exist.
 
