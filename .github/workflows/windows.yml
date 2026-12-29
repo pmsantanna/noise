@@ -51,8 +51,9 @@ jobs:
       - run: npm test
       - run: npm run package
 
-      - name: TEMP telas
+      - name: TEMP 0.3.0 para 0.4.0
         shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           Add-Type -AssemblyName System.Windows.Forms,System.Drawing
           function Foto($n, $so=$true) {
@@ -65,33 +66,25 @@ jobs:
             $s=[Convert]::ToBase64String($m.ToArray())
             for($k=0;$k -lt $s.Length;$k+=4000){ "FOTO$n " + $s.Substring($k,[Math]::Min(4000,$s.Length-$k)) }
           }
-          $w = New-Object -ComObject WScript.Shell
-          Start-Process (Get-Item release/Noise-Setup-*.exe).FullName
-          Start-Sleep 8; [void]$w.AppActivate('Noise Setup'); Foto 1
-          $w.SendKeys('{ENTER}'); Start-Sleep 2; Foto 2
-          $w.SendKeys('{ENTER}'); Start-Sleep 2; Foto 3
-          $w.SendKeys('%w'); Start-Sleep 1; Foto 4
-          $w.SendKeys('{ENTER}'); Start-Sleep 25; Foto 5
-          $w.SendKeys('{ENTER}'); Start-Sleep 15; Foto 6 $false
-          "RUN " + (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').'dev.pedro.noise'
-          "PROC " + (@(Get-Process Noise* | % Name) -join ',')
-          Stop-Process -Name Noise -Force -ErrorAction SilentlyContinue
-          @'
-          const {app}=require('electron'); app.setAppUserModelId('dev.pedro.noise')
-          app.whenReady().then(()=>{ const p=process.env.LOCALAPPDATA+'\\Programs\\Noise\\Noise.exe'
-          const v=(n)=>require('fs').appendFileSync('login.txt',n+JSON.stringify(app.getLoginItemSettings({path:p}))+'\n')
-          v('LOGIN A '); app.setLoginItemSettings({openAtLogin:false,name:'dev.pedro.noise',path:p}); v('LOGIN B ')
-          app.setLoginItemSettings({openAtLogin:true,name:'dev.pedro.noise',path:p}); v('LOGIN C '); app.exit() })
-          '@ | Set-Content t.js
-          Start-Process node_modules/electron/dist/electron.exe t.js -Wait
-          Get-Content login.txt
-          Remove-Item t.js, login.txt
-          Start-Process "$env:LOCALAPPDATA\Programs\Noise\Uninstall Noise.exe" '/S' -Wait; Start-Sleep 5
+          gh release download v0.3.0 -p '*.exe' -D velho
+          (Start-Process (Get-Item velho/*.exe).FullName '/S' -PassThru).WaitForExit(120000)
+          Start-Process "$env:LOCALAPPDATA\Programs\noise\Noise.exe"; Start-Sleep 12
+          "PROC antes " + (@(Get-Process Noise* | % Name) -join ',')
+          $p = Start-Process (Get-Item release/Noise-Setup-*.exe).FullName '/S' -PassThru
+          $ok = $p.WaitForExit(120000); "PASSO upgrade $ok $($p.ExitCode)"; if (!$ok) { Foto 7 $false; exit 1 }
+          "PASSO versao " + (Get-Item "$env:LOCALAPPDATA\Programs\Noise\Noise.exe").VersionInfo.ProductVersion
+          "PASSO atalho " + (Test-Path "$([Environment]::GetFolderPath('Desktop'))\Noise.lnk")
+          (Start-Process "$env:LOCALAPPDATA\Programs\Noise\Uninstall Noise.exe" '/S' -PassThru).WaitForExit(60000); Start-Sleep 5
 
       - name: Instala, abre, atualiza e desinstala
         shell: pwsh
         run: |
           function Confere($ok, $erro) { if (!$ok) { throw $erro } }
+          function Roda($exe) {
+            $p = Start-Process $exe '/S' -PassThru
+            if (!$p.WaitForExit(120000)) { throw "travou: $exe" }
+            Confere ($p.ExitCode -eq 0) "saiu com $($p.ExitCode): $exe"
+          }
           $setup = (Get-Item release/Noise-Setup-*.exe).FullName
           $dir = "$env:LOCALAPPDATA\Programs\Noise"
           $atalho = "$([Environment]::GetFolderPath('Desktop'))\Noise.lnk"
@@ -99,7 +92,7 @@ jobs:
           $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
           function Inicia { (Get-ItemProperty $run).'dev.pedro.noise' }
 
-          Start-Process $setup '/S' -Wait
+          Roda $setup
           Confere (Test-Path "$dir\resources\sidecar\NoiseNowPlaying.exe") 'o sidecar não foi instalado'
           Confere (Test-Path $atalho) 'sem atalho na área de trabalho'
           Confere (Test-Path $menu) 'sem atalho no menu Iniciar'
@@ -115,20 +108,38 @@ jobs:
           Start-Sleep 5
           Confere (@(Get-Process Noise).Count -eq $antes) 'abriu um segundo Noise'
 
+          Confere (Get-Process NoiseNowPlaying -ErrorAction SilentlyContinue) 'o leitor de músicas não está rodando'
+
           # atualizar com o app aberto, respeitando as opções já escolhidas
           Set-ItemProperty $run 'dev.pedro.noise' ('"' + "$dir\Noise.exe" + '"')
-          Start-Process $setup '/S' -Wait
+          Roda $setup
           Confere (Test-Path "$dir\Noise.exe") 'a atualização não reinstalou o app'
           Confere (Test-Path $atalho) 'a atualização perdeu o atalho'
           Confere (Inicia) 'a atualização desligou o iniciar com o Windows'
 
-          Stop-Process -Name Noise -Force -ErrorAction SilentlyContinue
-          Start-Process "$dir\Uninstall Noise.exe" '/S' -Wait
+          Roda "$dir\Uninstall Noise.exe"
           Start-Sleep 5
           Confere (!(Test-Path "$dir\Noise.exe")) 'a desinstalação deixou o app'
           Confere (!(Test-Path $atalho)) 'a desinstalação deixou o atalho'
           Confere (!(Test-Path $menu)) 'a desinstalação deixou o menu Iniciar'
           Confere (!(Inicia)) 'a desinstalação deixou o iniciar com o Windows'
+
+      - name: TEMP foto da falha
+        if: failure()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          function Foto($n, $so=$true) {
+            $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $l=0; $t=0; $lw=$b.Width; $lh=$b.Height
+            if ($so) { $lw=[Math]::Min(560,$b.Width); $lh=[Math]::Min(440,$b.Height); $l=($b.Width-$lw)/2; $t=($b.Height-$lh)/2 }
+            $i=New-Object Drawing.Bitmap $lw,$lh
+            [Drawing.Graphics]::FromImage($i).CopyFromScreen($l,$t,0,0,$i.Size)
+            $m=New-Object IO.MemoryStream; $i.Save($m,[Drawing.Imaging.ImageFormat]::Jpeg)
+            $s=[Convert]::ToBase64String($m.ToArray())
+            for($k=0;$k -lt $s.Length;$k+=4000){ "FOTO$n " + $s.Substring($k,[Math]::Min(4000,$s.Length-$k)) }
+          }
+          Foto 8 $false
 
       - uses: actions/upload-artifact@v4
         with:

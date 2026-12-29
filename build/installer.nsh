@@ -13,6 +13,21 @@
   StrCpy $isForceCurrentInstall "1"
 !macroend
 
+; Fecha o Noise antes de mexer nos arquivos, no lugar da checagem padrão.
+;
+; A padrão só conhece o Noise.exe. O leitor de músicas dele continuava vivo
+; por um instante, segurava o próprio exe e a atualização falhava. E pedir
+; que feche com educação não adianta: o app foi feito para continuar na
+; bandeja sem janela.
+!macro customCheckAppRunning
+  nsExec::Exec 'taskkill /f /im "${APP_EXECUTABLE_FILENAME}"'
+  Pop $R0
+  nsExec::Exec 'taskkill /f /im "NoiseNowPlaying.exe"'
+  Pop $R0
+  Sleep 800
+  ClearErrors
+!macroend
+
 !ifndef BUILD_UNINSTALLER
   Var querAtalho
   Var querIniciar
