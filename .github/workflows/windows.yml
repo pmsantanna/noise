@@ -1,7 +1,7 @@
 # Gera o instalador do Windows.
 #
-# - push que mexe no que vai empacotado: testa, empacota, instala e abre o
-#   app; o instalador fica como artefato da execução;
+# - push que mexe no que vai empacotado: testa, empacota, instala, abre, atualiza
+#   e desinstala; o instalador fica como artefato da execução;
 # - tag vX.Y.Z: o mesmo, e cria um release em rascunho com o instalador.
 #   Publicar o rascunho é decisão de quem mantém o projeto.
 name: Windows
@@ -51,21 +51,54 @@ jobs:
       - run: npm test
       - run: npm run package
 
-      - name: Instala, abre e desinstala
+      - name: Instala, abre, atualiza e desinstala
         shell: pwsh
         run: |
+          function Confere($ok, $erro) { if (!$ok) { throw $erro } }
+          function Roda($exe) {
+            $p = Start-Process $exe '/S' -PassThru
+            if (!$p.WaitForExit(120000)) { throw "travou: $exe" }
+            Confere ($p.ExitCode -eq 0) "saiu com $($p.ExitCode): $exe"
+          }
           $setup = (Get-Item release/Noise-Setup-*.exe).FullName
-          Start-Process $setup -ArgumentList '/S' -Wait
-          $dir = "$env:LOCALAPPDATA\Programs\noise"
-          if (!(Test-Path "$dir\resources\sidecar\NoiseNowPlaying.exe")) { throw 'o sidecar não foi instalado' }
-          Start-Process "$dir\Noise.exe"
-          Start-Sleep 15
-          if (!(Get-Process Noise -ErrorAction SilentlyContinue)) { throw 'o Noise abriu e fechou' }
-          if (!(Test-Path "$env:APPDATA\Noise")) { throw 'a pasta de dados não foi criada' }
-          Get-Process Noise, NoiseNowPlaying -ErrorAction SilentlyContinue | Format-Table Name, Id
-          Stop-Process -Name Noise -Force
-          Start-Sleep 3
-          Start-Process "$dir\Uninstall Noise.exe" -ArgumentList '/S' -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\Noise"
+          $atalho = "$([Environment]::GetFolderPath('Desktop'))\Noise.lnk"
+          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Noise.lnk"
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          function Inicia { (Get-ItemProperty $run -ErrorAction SilentlyContinue).'dev.pedro.noise' }
+
+          Roda $setup
+          Confere (Test-Path "$dir\resources\sidecar\NoiseNowPlaying.exe") 'o sidecar não foi instalado'
+          Confere (Test-Path $atalho) 'sem atalho na área de trabalho'
+          Confere (Test-Path $menu) 'sem atalho no menu Iniciar'
+          Confere (!(Inicia)) 'iniciar com o Windows deveria vir desligado'
+
+          # pelo atalho, como a pessoa abre; a segunda vez não abre outro
+          Start-Process $atalho
+          Start-Sleep 12
+          Confere (Test-Path "$env:APPDATA\Noise") 'a pasta de dados não foi criada'
+          $antes = @(Get-Process Noise -ErrorAction SilentlyContinue).Count
+          Confere ($antes -gt 0) 'o Noise abriu e fechou'
+          Start-Process $atalho
+          Start-Sleep 5
+          Confere (@(Get-Process Noise).Count -eq $antes) 'abriu um segundo Noise'
+
+          Confere (Get-Process NoiseNowPlaying -ErrorAction SilentlyContinue) 'o leitor de músicas não está rodando'
+
+          # atualizar com o app aberto, respeitando as opções já escolhidas
+          if (!(Test-Path $run)) { New-Item $run | Out-Null }
+          Set-ItemProperty $run 'dev.pedro.noise' ('"' + "$dir\Noise.exe" + '"')
+          Roda $setup
+          Confere (Test-Path "$dir\Noise.exe") 'a atualização não reinstalou o app'
+          Confere (Test-Path $atalho) 'a atualização perdeu o atalho'
+          Confere (Inicia) 'a atualização desligou o iniciar com o Windows'
+
+          Roda "$dir\Uninstall Noise.exe"
+          Start-Sleep 5
+          Confere (!(Test-Path "$dir\Noise.exe")) 'a desinstalação deixou o app'
+          Confere (!(Test-Path $atalho)) 'a desinstalação deixou o atalho'
+          Confere (!(Test-Path $menu)) 'a desinstalação deixou o menu Iniciar'
+          Confere (!(Inicia)) 'a desinstalação deixou o iniciar com o Windows'
 
       - uses: actions/upload-artifact@v4
         with:
