@@ -6,10 +6,10 @@ Not a full-screen visualizer — a small desktop object. Frameless, transparent,
 
 | | | |
 |---|---|---|
-| ![The closed case with synced lyrics under it](docs/img/case.png) | ![The case open, with the album artwork on the disc](docs/img/open.png) | ![The Lyrics skin: only the words](docs/img/lyrics.png) |
+| ![The closed case with synced lyrics under it](docs/img/case.jpg) | ![The case open, with the album artwork on the disc](docs/img/open.jpg) | ![The Lyrics skin: only the words](docs/img/lyrics.jpg) |
 | The case, with the lyrics under it | Open, with the album artwork on the disc | The *Lyrics* skin |
 
-![The four discs: Holo, Silver, Rose and Opal](docs/img/discs.png)
+![The four discs: Holo, Silver, Rose and Opal](docs/img/discs.jpg)
 
 *The four discs: Holo, Silver, Rose and Opal. The track and lyrics in the screenshots are made up.*
 
