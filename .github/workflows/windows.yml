@@ -52,6 +52,7 @@ jobs:
       - run: npm run package
 
       - name: TEMP 0.3.0 para 0.4.0
+        continue-on-error: true
         shell: pwsh
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
@@ -67,8 +68,16 @@ jobs:
             for($k=0;$k -lt $s.Length;$k+=4000){ "FOTO$n " + $s.Substring($k,[Math]::Min(4000,$s.Length-$k)) }
           }
           gh release download v0.3.0 -p '*.exe' -D velho
-          (Start-Process (Get-Item velho/*.exe).FullName '/S' -PassThru).WaitForExit(120000)
-          Start-Process "$env:LOCALAPPDATA\Programs\noise\Noise.exe"; Start-Sleep 12
+          $v = Start-Process (Get-Item velho/*.exe).FullName '/S' -PassThru
+          "PASSO velho $($v.WaitForExit(120000)) $($v.ExitCode) $(Get-Date -f T)"
+          $exe = "$env:LOCALAPPDATA\Programs\noise\Noise.exe"
+          foreach ($k in 1..30) { if (Test-Path $exe) { break }; Start-Sleep 1 }
+          "PASSO achou $(Test-Path $exe) depois de $k s"
+          Get-ChildItem "$env:LOCALAPPDATA\Programs" | % { "PASSO pasta $($_.FullName)" }
+          Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | % { "PASSO registro $($_.DisplayName) $($_.UninstallString)" }
+          Get-CimInstance Win32_Process | ? Name -match 'Noise|setup|Au_' | % { "PASSO proc $($_.Name) $($_.CommandLine)" }
+          "PASSO atalho 0.3.0 " + (Test-Path "$([Environment]::GetFolderPath('Desktop'))\Noise.lnk")
+          Start-Sleep 2; Start-Process $exe; Start-Sleep 12
           "PROC antes " + (@(Get-Process Noise* | % Name) -join ',')
           $p = Start-Process (Get-Item release/Noise-Setup-*.exe).FullName '/S' -PassThru
           $ok = $p.WaitForExit(120000); "PASSO upgrade $ok $($p.ExitCode)"; if (!$ok) { Foto 7 $false; exit 1 }
