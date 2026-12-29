@@ -1,0 +1,91 @@
+# Gera o instalador do Windows.
+#
+# - push que mexe no que vai empacotado: testa, empacota, instala e abre o
+#   app; o instalador fica como artefato da execução;
+# - tag vX.Y.Z: o mesmo, e cria um release em rascunho com o instalador.
+#   Publicar o rascunho é decisão de quem mantém o projeto.
+name: Windows
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+    paths:
+      - 'build/**'
+      - 'electron/**'
+      - 'scripts/**'
+      - 'shared/**'
+      - 'sidecar/**'
+      - 'src/**'
+      - 'package*.json'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: A tag bate com a versão do package.json
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run package
+
+      - name: Instala, abre e desinstala
+        shell: pwsh
+        run: |
+          $setup = (Get-Item release/Noise-Setup-*.exe).FullName
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\noise"
+          if (!(Test-Path "$dir\resources\sidecar\NoiseNowPlaying.exe")) { throw 'o sidecar não foi instalado' }
+          Start-Process "$dir\Noise.exe"
+          Start-Sleep 15
+          if (!(Get-Process Noise -ErrorAction SilentlyContinue)) { throw 'o Noise abriu e fechou' }
+          if (!(Test-Path "$env:APPDATA\Noise")) { throw 'a pasta de dados não foi criada' }
+          Get-Process Noise, NoiseNowPlaying -ErrorAction SilentlyContinue | Format-Table Name, Id
+          Stop-Process -Name Noise -Force
+          Start-Sleep 3
+          Start-Process "$dir\Uninstall Noise.exe" -ArgumentList '/S' -Wait
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Noise-Setup
+          path: release/Noise-Setup-*.exe
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: instalador
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Noise-Setup
+      - name: Release em rascunho
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" Noise-Setup-*.exe --draft --verify-tag --generate-notes --title "Noise ${GITHUB_REF_NAME#v}"
