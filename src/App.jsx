@@ -1,16 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import Spectrum from './components/Spectrum'
 import SkinHost from './skins/SkinHost'
 import { skinPorId } from './skins/index'
+import { suporteWebGL } from './skins/webgl'
 import NowPlayingStrip from './lyrics/NowPlayingStrip'
 import { extrapolar, linhaAtiva, modoLetra, reancorar } from './lyrics/clock.mjs'
 import useAnalyser from './audio/useAnalyser'
-import { DEFAULT_THEME, THEMES } from './themes'
 import css from './styles'
 
 const PADRAO = {
-  skin: 'orb',
-  orbStyle: 'wire',
+  skin: 'cd-case',
   showLyrics: true,
   preferredSource: 'auto',
   pinnedApp: null,
@@ -36,11 +34,7 @@ function eventoDo(nome) {
 
 let configLocal = { ...PADRAO }
 const bridge = window.noise ?? {
-  setClickThrough: async () => false,
-  setAlwaysOnTop: async () => false,
-  hide: async () => {},
   reportState: () => {},
-  setHeight: () => {},
   setExtraHeight: () => {},
   hitTest: () => {},
   dragWindow: () => {},
@@ -51,7 +45,6 @@ const bridge = window.noise ?? {
     window.dispatchEvent(new CustomEvent('noise:settings', { detail: configLocal }))
     return configLocal
   },
-  setSkin: async (id) => bridge.setSettings({ skin: id }),
   onSettings: eventoDo('noise:settings'),
   onNowPlaying: eventoDo('noise:np'),
   onLyrics: eventoDo('noise:lyrics'),
@@ -60,7 +53,6 @@ const bridge = window.noise ?? {
     window.dispatchEvent(new CustomEvent('noise:offset', { detail: { trackKey, offsetMs } }))
     return offsetMs
   },
-  pinSource: async () => null,
   retryLyrics: async () => {},
 }
 
@@ -68,25 +60,24 @@ const PASSO_OFFSET_MS = 250
 
 export default function App() {
   const {
-    metrics, bands, sample,
+    bands, sample,
     source, label, error,
     captureSystem, playFile, stop,
   } = useAnalyser()
 
-  const [pinned, setPinned] = useState(true)
-  const [ghost, setGhost] = useState(false)
-  const [spectrum, setSpectrum] = useState(true)
-  const [mesh, setMesh] = useState(true)
-  const [theme, setTheme] = useState(DEFAULT_THEME)
-  const [settings, setSettings] = useState(PADRAO)
+  // null até o processo principal responder: montar a skin com o padrão e
+  // trocar logo depois animaria uma troca que ninguém pediu
+  const [config, setSettings] = useState(null)
+  const settings = config || PADRAO
   const [np, setNp] = useState(null)
   const [lyr, setLyr] = useState(null)
   const [toast, setToast] = useState(null)
   const [dropping, setDropping] = useState(false)
-  const [peak, setPeak] = useState(0)
   const dragDepth = useRef(0)
 
-  const skin = skinPorId(settings.skin)
+  // sem WebGL não há estojo: sobra a skin que é só letra
+  const skin = skinPorId(suporteWebGL().gl ? settings.skin : 'lyrics')
+  const cd = skin.id === 'cd-case'
 
   /* --------------------------------------------------------------
    * O quadro: o que todas as skins leem, atualizado fora do React.
@@ -96,11 +87,9 @@ export default function App() {
     lyrics: null,
     positionMs: 0,
     playing: false,
-    bands: bands.values,
     bass: 0,
     treble: 0,
     level: 0,
-    metrics: metrics.current,
     lyricLineChanged: false,
     lineIndex: -1,
     lineChangedAt: -1e9,
@@ -109,12 +98,6 @@ export default function App() {
   })
   const ancoraRef = useRef(null)
   const lyrRef = useRef(null)
-
-  // a leitura de Hz não precisa de 60 fps — 6 bastam e o texto para de tremer
-  useEffect(() => {
-    const id = setInterval(() => setPeak(metrics.current.peak), 160)
-    return () => clearInterval(id)
-  }, [metrics])
 
   // configurações, faixa e letra: empurradas pelo processo principal
   useEffect(() => {
@@ -158,7 +141,6 @@ export default function App() {
     const tick = () => {
       const f = frameRef.current
       const m = sample()
-      f.metrics = m
       f.level = m.level
       f.bass = m.bass
 
@@ -193,24 +175,21 @@ export default function App() {
    * Ações
    * ------------------------------------------------------------ */
 
-  const togglePin = useCallback(async () => {
-    const next = !pinned
-    setPinned(next)
-    await bridge.setAlwaysOnTop(next)
-  }, [pinned])
-
-  const toggleGhost = useCallback(async () => {
-    const next = !ghost
-    setGhost(next)
-    await bridge.setClickThrough(next)
-  }, [ghost])
-
   const toastTimer = useRef(0)
   const mostrarToast = useCallback((txt) => {
     setToast(txt)
     clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(null), 1400)
   }, [])
+
+  // a captura falhou: o motivo aparece na faixa e some sozinho
+  const [aviso, setAviso] = useState('')
+  useEffect(() => {
+    setAviso(error)
+    if (!error) return undefined
+    const t = setTimeout(() => setAviso(''), 5000)
+    return () => clearTimeout(t)
+  }, [error])
 
   // `[` e `]`: ±250 ms na letra desta faixa, guardado no cache
   const mudarOffset = useCallback(async (delta) => {
@@ -233,37 +212,19 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [mudarOffset])
 
-  const escolherSkin = useCallback((id) => {
-    bridge.setSkin(id)
-  }, [])
-
-  // as mesmas ações, vindas do menu do tray
+  // as ações do menu do tray que só o renderer sabe fazer
   useEffect(() => bridge.onCommand((name) => {
     if (name === 'listen') captureSystem()
     else if (name === 'stop') stop()
-    else if (name === 'toggle-pin') togglePin()
-    else if (name === 'toggle-ghost') toggleGhost()
-    else if (name === 'toggle-spectrum') setSpectrum((on) => !on)
-    else if (name === 'toggle-mesh') setMesh((on) => !on)
     else if (name === 'lyrics:offset:reset') mudarOffset(null)
     else if (name.startsWith('lyrics:offset:')) mudarOffset(Number(name.slice(14)) || 0)
-    else if (name.startsWith('theme:')) {
-      const escolhido = name.slice(6)
-      if (THEMES[escolhido]) setTheme(escolhido)
-    }
-    else if (name.startsWith('skin:')) escolherSkin(name.slice(5))
     else if (name === 'spotify:connect') window.noise?.connectSpotify?.()
-  }), [captureSystem, stop, togglePin, toggleGhost, mudarOffset, escolherSkin])
+  }), [captureSystem, stop, mudarOffset])
 
-  // o tray marca Pin, Ghost, Spectrum, Mesh e o tema a partir daqui
+  // o tray alterna entre Listen e Stop a partir daqui
   useEffect(() => {
-    bridge.reportState({ listening: Boolean(source), pinned, ghost, spectrum, mesh, theme })
-  }, [source, pinned, ghost, spectrum, mesh, theme])
-
-  const pin = useCallback(() => {
-    if (!np) return
-    bridge.pinSource(np.pinned ? null : np.app)
-  }, [np])
+    bridge.reportState({ listening: Boolean(source) })
+  }, [source])
 
   const retry = useCallback(() => bridge.retryLyrics(), [])
 
@@ -273,24 +234,14 @@ export default function App() {
    * A faixa de letra embaixo da skin faz a janela crescer em vez de
    * espremer a skin: quem mede é o renderer, porque a altura depende de
    * fonte e media query.
-   *
-   * Sem a skin (Mesh desligado) sobra a tira: a janela encolhe para o
-   * conteúdo. Se ficasse do mesmo tamanho sobraria uma área transparente
-   * enorme — invisível, mas ainda região de arrasto.
    * ------------------------------------------------------------ */
   useEffect(() => {
     let raf = 0
     let ultimoExtra = -1
-    let ultimoFixo = -1
     const medir = () => {
       const strip = document.querySelector('.np')
-      const extra = mesh && strip ? strip.offsetHeight : 0
+      const extra = strip ? strip.offsetHeight : 0
       if (extra !== ultimoExtra) { ultimoExtra = extra; bridge.setExtraHeight(extra) }
-
-      const fixo = mesh ? 0 : ['.np', '.readout', '.spectrum', '.controls']
-        .map((sel) => document.querySelector(sel))
-        .reduce((soma, el) => soma + (el ? el.offsetHeight : 0), 0)
-      if (fixo !== ultimoFixo) { ultimoFixo = fixo; bridge.setHeight(fixo) }
     }
     raf = requestAnimationFrame(medir)
     const ro = new ResizeObserver(() => medir())
@@ -299,40 +250,39 @@ export default function App() {
     const strip = document.querySelector('.np')
     if (strip) ro.observe(strip)
     return () => { cancelAnimationFrame(raf); ro.disconnect() }
-  }, [mesh, spectrum, np, lyr, settings.showLyrics, settings.visibleLines, settings.skin])
+  }, [config, np, lyr, aviso, skin.id])
 
   /* --------------------------------------------------------------
    * Click-through do CD Case.
    *
    * A skin registra um hit-test (raycast no estojo). Sobre o estojo ou
-   * sobre qualquer controle, a janela captura; no vazio em volta, os
+   * sobre a faixa de letra, a janela captura; no vazio em volta, os
    * cliques atravessam para o app de trás.
    * ------------------------------------------------------------ */
   const hitTestRef = useRef(null)
   useEffect(() => {
     hitTestRef.current = null
     bridge.hitTest(true)
-    if (settings.skin !== 'cd-case') return
+    if (!cd) return undefined
     let ultimo = true
     const onMove = (e) => {
       const el = document.elementFromPoint(e.clientX, e.clientY)
       let sobre
       if (!el || el.classList.contains('shell') || el === document.body || el === document.documentElement) sobre = false
-      else if (el.closest('[data-opaco]')) sobre = true
       else if (el.closest('.skin-area')) sobre = hitTestRef.current ? hitTestRef.current(e.clientX, e.clientY) : true
       else sobre = true
       if (sobre !== ultimo) { ultimo = sobre; bridge.hitTest(sobre) }
     }
     window.addEventListener('pointermove', onMove)
     return () => { window.removeEventListener('pointermove', onMove); bridge.hitTest(true) }
-  }, [settings.skin])
+  }, [cd])
 
-  /* Arrastar a janela pelo rodapé, no CD Case.
+  /* Arrastar a janela pela faixa de baixo, no CD Case.
    *
    * Região de arrasto nativa e click-through não convivem: sobre a região
    * o renderer não recebe movimento nenhum, e o hit-test perderia o
    * cursor. Então o arrasto é feito à mão, pelo processo principal. */
-  const mover = useMemo(() => (settings.skin !== 'cd-case' ? null : {
+  const mover = useMemo(() => (!cd ? null : {
     onPointerDown: (e) => {
       if (e.button !== 0 || e.target.closest('button')) return
       e.currentTarget.setPointerCapture(e.pointerId)
@@ -340,19 +290,16 @@ export default function App() {
     },
     onPointerUp: () => bridge.dragWindow?.('stop'),
     onPointerCancel: () => bridge.dragWindow?.('stop'),
-  }), [settings.skin])
+  }), [cd])
 
   const env = useMemo(() => ({
-    bands,
-    theme,
     settings,
     np,
     lyr,
     retry,
-    ghost,
     setSettings: (p) => bridge.setSettings(p),
     setHitTest: (fn) => { hitTestRef.current = fn },
-  }), [bands, theme, settings, np, lyr, retry, ghost])
+  }), [settings, np, lyr, retry])
 
   // arrastar um arquivo para dentro da janela
   const onDragEnter = (e) => { e.preventDefault(); dragDepth.current++; setDropping(true) }
@@ -369,9 +316,6 @@ export default function App() {
     if (file && file.type.startsWith('audio')) playFile(file)
   }
 
-  const idle = !source
-  const cd = settings.skin === 'cd-case'
-
   return (
     <>
       <style>{css}</style>
@@ -383,62 +327,26 @@ export default function App() {
         onDragLeave={onDragLeave}
         onDrop={onDrop}
       >
-        {mesh && (
-          <div className={`skin-area${cd ? '' : ' drag'}`}>
-            <SkinHost skinId={skin.id} frameRef={frameRef} env={env} />
+        {config && (
+          <>
+            <div className={`skin-area${cd ? '' : ' drag'}`}>
+              <SkinHost skinId={skin.id} frameRef={frameRef} env={env} />
+            </div>
 
-            {skin.id === 'orb' && (idle || error) && !np && (
-              <p className="notice">
-                {error
-                  ? error
-                  : <>Drop a track, or <em>listen</em> to system audio.</>}
-              </p>
-            )}
-          </div>
+            <NowPlayingStrip
+              frameRef={frameRef}
+              np={np}
+              lyr={lyr}
+              settings={settings}
+              placement={skin.lyricsPlacement}
+              onRetry={retry}
+              ocioso={label || 'Nothing playing'}
+              aviso={aviso}
+              toast={toast}
+              mover={mover}
+            />
+          </>
         )}
-
-        {skin.lyricsPlacement !== 'hidden' && (
-          <NowPlayingStrip
-            frameRef={frameRef}
-            np={np}
-            lyr={lyr}
-            settings={settings}
-            placement={mesh ? skin.lyricsPlacement : 'below'}
-            onPin={pin}
-            onRetry={retry}
-            toast={toast}
-            mover={mover}
-          />
-        )}
-
-        <div className={`readout${mover ? ' mover' : ''}`} {...(mover || {})}>
-          <span className="name">{label || '—'}</span>
-          <span className="hz">{peak ? `${peak} Hz` : '—'}</span>
-        </div>
-
-        {spectrum && skin.id === 'orb' && (
-          <Spectrum bands={bands} theme={theme} className="spectrum" />
-        )}
-
-        <div className="controls">
-          {source ? (
-            <button className="btn" onClick={stop}>Stop</button>
-          ) : (
-            <button className="btn" onClick={captureSystem}>Listen</button>
-          )}
-          <button className="btn" aria-pressed={pinned} onClick={togglePin}>
-            Pin
-          </button>
-          <button
-            className="btn"
-            aria-pressed={ghost}
-            onClick={toggleGhost}
-            title="Clicks pass through. Turn it off from the tray icon."
-          >
-            Ghost
-          </button>
-          <button className="btn" onClick={() => bridge.hide()}>Hide</button>
-        </div>
       </div>
     </>
   )

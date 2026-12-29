@@ -13,7 +13,6 @@ app.setPath('userData', path.join(app.getPath('appData'), 'Noise'))
 
 // A mesma lista que o renderer usa. Em JSON justamente para caber nos dois
 // lados: aqui é CommonJS e não dá para importar o módulo ES de src/.
-const THEMES = require('../shared/themes.json')
 const SKINS = require('../shared/skins.json')
 const spotify = require('./spotify')
 const desktop = require('./desktop')
@@ -30,8 +29,7 @@ const { appKey } = require('./apps')
  * Tamanho da janela.
  *
  * Cada skin declara o próprio tamanho cheio (shared/skins.json); os
- * tamanhos do menu são escalas dele. Mini, Small e Medium são as mesmas
- * proporções de sempre do orbe: 160, 200 e 260 de largura sobre 320.
+ * tamanhos do menu são escalas dele.
  * ------------------------------------------------------------------ */
 
 const SIZES = {
@@ -45,18 +43,13 @@ const DEFAULT_SIZE = 'large'
 let win = null
 let tray = null
 
-// espelho do que o renderer está mostrando, só para o menu do tray refletir
-// o estado real dos botões
+// o estado da janela que não vai para o settings.json
 const ui = {
-  listening: false,
+  listening: false,   // quem sabe é o renderer, que avisa
   pinned: true,
   ghost: false,
-  spectrum: true,
-  mesh: true,
   size: DEFAULT_SIZE,
-  theme: 'aurora',
   extraHeight: 0,   // a faixa de letra embaixo da skin, medida pelo renderer
-  fixedHeight: 0,   // skin desligada: o renderer mede o que sobrou
 }
 
 // detalhe técnico (código HTTP, endpoint, tentativa) só aparece na tela
@@ -240,7 +233,7 @@ function iniciarNowPlaying() {
  * ------------------------------------------------------------------ */
 
 function skinAtual() {
-  return SKINS[cfg().skin] || SKINS.orb
+  return SKINS[cfg().skin] || SKINS['cd-case']
 }
 
 /** Largura e altura que a janela deve ter agora. */
@@ -248,10 +241,7 @@ function alvoTamanho() {
   const s = skinAtual().size
   const k = SIZES[ui.size].scale
   const width = Math.round(s.width * k)
-  const base = Math.round(s.height * k)
-  const height = ui.fixedHeight > 0
-    ? Math.max(40, Math.round(ui.fixedHeight))
-    : base + Math.max(0, Math.round(ui.extraHeight))
+  const height = Math.round(s.height * k) + ui.extraHeight
   return { width, height }
 }
 
@@ -318,7 +308,7 @@ function createWindow() {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    alwaysOnTop: true,
+    alwaysOnTop: ui.pinned,
     hasShadow: false,
     backgroundColor: '#00000000',
     webPreferences: {
@@ -329,7 +319,7 @@ function createWindow() {
   })
 
   // acima de telas cheias, sem roubar foco
-  win.setAlwaysOnTop(true, 'screen-saver')
+  win.setAlwaysOnTop(ui.pinned, 'screen-saver')
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
 
   const devUrl = process.env.VITE_DEV_SERVER_URL
@@ -345,6 +335,9 @@ function createWindow() {
     enviar('np:update', np.current())
     enviar('lyrics:update', np.currentLyrics())
   })
+
+  // recriada com o Click-through ligado, continua atravessável
+  aplicarCliques()
 
   win.on('closed', () => { win = null })
 }
@@ -377,9 +370,9 @@ function installDisplayMediaHandler() {
 /* --------------------------------------------------------------------
  * Click-through.
  *
- * Duas origens: o Ghost (o usuário pediu que tudo atravesse) e o
- * hit-test do CD Case (só o vazio ao redor do estojo atravessa). O Ghost
- * ganha sempre. `forward` mantém os movimentos do mouse chegando ao
+ * Duas origens: o Click-through do menu (o usuário pediu que tudo atravesse) e o
+ * hit-test do CD Case (só o vazio ao redor do estojo atravessa). O do
+ * menu ganha sempre. `forward` mantém os movimentos do mouse chegando ao
  * renderer — é assim que o hit-test percebe o cursor voltando ao estojo.
  * ------------------------------------------------------------------ */
 
@@ -391,15 +384,28 @@ function aplicarCliques() {
   win.setIgnoreMouseEvents(ignorar, { forward: true })
 }
 
-/** Manda o renderer executar a ação; ele continua sendo a fonte da verdade. */
+/** Manda o renderer executar uma ação que só ele sabe fazer. */
 function command(name) {
   if (!win) return
   win.show()
   win.webContents.send('tray:command', name)
 }
 
+/**
+ * Liga a captura do áudio do sistema.
+ *
+ * O Chromium pode exigir um gesto do usuário para o getDisplayMedia, e o
+ * clique no menu do tray não conta como gesto na página. O segundo
+ * argumento do executeJavaScript faz ele contar.
+ */
+async function ouvirSistema() {
+  if (!win) return
+  try { await win.webContents.executeJavaScript('void 0', true) } catch {}
+  command('listen')
+}
+
 /* --------------------------------------------------------------------
- * Tray: as ações da barra de botões e as configurações.
+ * Tray: todos os controles do app. Na janela não há botão nenhum.
  * ------------------------------------------------------------------ */
 
 const ESTADO_SMTC = {
@@ -517,44 +523,36 @@ function trayMenu() {
   return Menu.buildFromTemplate([
     {
       label: ui.listening ? 'Stop' : 'Listen to system audio',
-      click: () => command(ui.listening ? 'stop' : 'listen'),
+      click: () => (ui.listening ? command('stop') : ouvirSistema()),
     },
-    { type: 'separator' },
-    { label: 'Pin', type: 'checkbox', checked: ui.pinned, click: () => command('toggle-pin') },
-    { label: 'Ghost', type: 'checkbox', checked: ui.ghost, click: () => command('toggle-ghost') },
-    { label: 'Spectrum', type: 'checkbox', checked: ui.spectrum, click: () => command('toggle-spectrum') },
-    { label: 'Mesh', type: 'checkbox', checked: ui.mesh, click: () => command('toggle-mesh') },
     { type: 'separator' },
     {
       label: 'Skin',
+      submenu: Object.entries(SKINS).map(([id, s]) => ({
+        label: s.name,
+        type: 'radio',
+        checked: c.skin === id,
+        click: () => aplicarConfig({ skin: id }),
+      })),
+    },
+    {
+      label: 'Disc',
+      enabled: c.skin === 'cd-case',
       submenu: [
-        ...Object.entries(SKINS).map(([id, s]) => ({
-          label: s.name,
+        ...Object.entries(SKINS['cd-case'].discs).map(([id, label]) => ({
+          label,
           type: 'radio',
-          checked: c.skin === id,
-          click: () => aplicarConfig({ skin: id }),
+          checked: c.cdVariant === id,
+          click: () => aplicarConfig({ cdVariant: id }),
         })),
         { type: 'separator' },
         {
-          label: 'Orb style',
-          enabled: c.skin === 'orb',
-          submenu: [['wire', 'Wireframe'], ['hexcore', 'Hexcore'], ['sigil', 'Sigil  (chrome)']].map(([id, label]) => ({
-            label,
-            type: 'radio',
-            checked: c.orbStyle === id,
-            click: () => aplicarConfig({ orbStyle: id }),
-          })),
+          label: 'Artwork behind the disc',
+          type: 'checkbox',
+          checked: c.cdInlay,
+          click: () => aplicarConfig({ cdInlay: !c.cdInlay }),
         },
       ],
-    },
-    {
-      label: 'Theme',
-      submenu: Object.entries(THEMES).map(([name, { label }]) => ({
-        label,
-        type: 'radio',
-        checked: ui.theme === name,
-        click: () => command(`theme:${name}`),
-      })),
     },
     {
       label: 'Size',
@@ -579,6 +577,22 @@ function trayMenu() {
     },
     { label: 'Now playing', submenu: menuNowPlaying() },
     { type: 'separator' },
+    {
+      label: 'Always on top',
+      type: 'checkbox',
+      checked: ui.pinned,
+      click: () => {
+        ui.pinned = !ui.pinned
+        if (win) win.setAlwaysOnTop(ui.pinned, 'screen-saver')
+        refreshTray()
+      },
+    },
+    {
+      label: 'Click-through',
+      type: 'checkbox',
+      checked: ui.ghost,
+      click: () => { ui.ghost = !ui.ghost; aplicarCliques(); refreshTray() },
+    },
     { label: 'Show', click: () => { win ? win.show() : createWindow() } },
     { label: 'Hide', click: () => win && win.hide() },
     {
@@ -619,13 +633,7 @@ function createTray() {
  * IPC
  * ------------------------------------------------------------------ */
 
-ipcMain.handle('window:set-click-through', (_e, enabled) => {
-  ui.ghost = Boolean(enabled)
-  aplicarCliques()
-  return ui.ghost
-})
-
-// CD Case: o cursor está sobre o estojo (ou sobre um controle)?
+// CD Case: o cursor está sobre o estojo (ou sobre a faixa de letra)?
 ipcMain.on('window:hit-test', (_e, over) => {
   const v = Boolean(over)
   if (v === sobreOpaco) return
@@ -653,20 +661,11 @@ ipcMain.on('window:drag', (_e, fase) => {
   }
 })
 
-ipcMain.handle('window:set-always-on-top', (_e, enabled) => {
-  if (!win) return false
-  win.setAlwaysOnTop(Boolean(enabled), 'screen-saver')
-  return Boolean(enabled)
-})
-
-ipcMain.handle('window:hide', () => { win && win.hide() })
-
 ipcMain.handle('platform', () => process.platform)
 
-// o renderer avisa o que mudou; o menu do tray reflete
+// o renderer avisa se a captura está ligada; o menu do tray reflete
 ipcMain.on('ui:state', (_e, state) => {
-  const { skin, ...resto } = state || {}
-  Object.assign(ui, resto)
+  ui.listening = Boolean(state && state.listening)
   refreshTray()
 })
 
@@ -676,14 +675,11 @@ ipcMain.handle('np:get', () => ({ np: np.current(), lyrics: np.currentLyrics() }
 
 ipcMain.handle('settings:get', () => cfg())
 ipcMain.handle('settings:set', (_e, parcial) => aplicarConfig(parcial || {}))
-ipcMain.handle('skin:set', (_e, id) => (SKINS[id] ? aplicarConfig({ skin: id }).skin : cfg().skin))
 
 ipcMain.handle('lyrics:offset', (_e, { trackKey, offsetMs } = {}) => {
   if (!trackKey) return 0
   return np.setOffset(trackKey, Number(offsetMs) || 0)
 })
-
-ipcMain.handle('np:pin-source', (_e, appId) => aplicarConfig({ pinnedApp: appId || null }).pinnedApp)
 
 // "Try again": esquece o cache negativo da faixa e recomeça a sequência
 ipcMain.handle('lyrics:retry', () => { letras.retry() })
@@ -712,12 +708,6 @@ ipcMain.on('ui:extra-height', (_e, px) => {
   if (v === ui.extraHeight) return
   ui.extraHeight = v
   applyBounds(150)
-})
-
-// skin desligada: sobra só a tira, e a janela encolhe para ela
-ipcMain.on('ui:height', (_e, px) => {
-  ui.fixedHeight = Math.max(0, Math.round(Number(px) || 0))
-  applyBounds()
 })
 
 /* --------------------------------------------------------------------

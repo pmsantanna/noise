@@ -8,10 +8,10 @@
 
 const fs = require('fs')
 const path = require('path')
+const SKINS = require('../shared/skins.json')
 
 const PADRAO = Object.freeze({
-  skin: 'orb',
-  orbStyle: 'wire',          // as variações do orbe: wire, hexcore, sigil
+  skin: 'cd-case',           // as chaves de shared/skins.json
   showLyrics: true,
   preferredSource: 'auto',   // auto | smtc | spotify-web
   pinnedApp: null,
@@ -31,15 +31,15 @@ const LINHAS = [1, 3, 5]
 function sanear(d) {
   const s = { ...PADRAO }
   if (!d || typeof d !== 'object') return s
-  if (typeof d.skin === 'string') s.skin = d.skin
-  if (['wire', 'hexcore', 'sigil'].includes(d.orbStyle)) s.orbStyle = d.orbStyle
+  // quem usava o orbe, que não existe mais, cai no padrão
+  if (Object.hasOwn(SKINS, d.skin)) s.skin = d.skin
   if (typeof d.showLyrics === 'boolean') s.showLyrics = d.showLyrics
   if (FONTES.includes(d.preferredSource)) s.preferredSource = d.preferredSource
   if (typeof d.pinnedApp === 'string' && d.pinnedApp) s.pinnedApp = d.pinnedApp
   if (Array.isArray(d.ignoredApps)) s.ignoredApps = d.ignoredApps.filter((a) => typeof a === 'string')
   if (LINHAS.includes(d.visibleLines)) s.visibleLines = d.visibleLines
   if (QUALIDADES.includes(d.quality)) s.quality = d.quality
-  if (['holo', 'prata', 'rosa', 'opala'].includes(d.cdVariant)) s.cdVariant = d.cdVariant
+  if (Object.hasOwn(SKINS['cd-case'].discs, d.cdVariant)) s.cdVariant = d.cdVariant
   if (typeof d.cdInlay === 'boolean') s.cdInlay = d.cdInlay
   if (Number.isFinite(d.hintsSeen)) s.hintsSeen = Math.max(0, Math.floor(d.hintsSeen))
   return s

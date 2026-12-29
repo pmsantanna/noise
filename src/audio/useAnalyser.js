@@ -19,15 +19,11 @@ export default function useAnalyser() {
 
   const freqRef = useRef(null)
 
-  // uma única divisão de faixas alimenta o orbe e a barra de espectro —
-  // é o que garante que a célula e a barra acendam juntas
   const bands = useMemo(() => createBands(), [])
 
   const metrics = useRef({
     level: 0,   // energia média, 0..1
     bass: 0,    // 20–200 Hz, 0..1
-    tone: 0.5,  // centroide espectral normalizado, 0..1
-    peak: 0,    // frequência dominante em Hz
   })
 
   const [source, setSource] = useState(null)   // 'system' | 'file' | null
@@ -122,8 +118,7 @@ export default function useAnalyser() {
   }, [teardown, bands])
 
   /**
-   * Uma leitura por frame. Chamada pelo loop do orbe; a barra de espectro
-   * só consome o resultado.
+   * Uma leitura por frame, chamada pelo laço do App.
    */
   const sample = useCallback(() => {
     const a = analyserRef.current
@@ -140,17 +135,12 @@ export default function useAnalyser() {
     const binHz = nyquist / freq.length
 
     let sum = 0
-    let weighted = 0
     let bassSum = 0
     let bassBins = 0
-    let peakVal = 0
-    let peakBin = 0
 
     for (let i = 0; i < freq.length; i++) {
       const v = freq[i]
       sum += v
-      weighted += v * i
-      if (v > peakVal) { peakVal = v; peakBin = i }
       const hz = i * binHz
       if (hz >= 20 && hz <= 200) { bassSum += v; bassBins++ }
     }
@@ -158,17 +148,8 @@ export default function useAnalyser() {
     const level = sum / (freq.length * 255)
     const bass = bassBins ? bassSum / (bassBins * 255) : 0
 
-    // centroide: onde está o "centro de massa" do espectro
-    const centroidBin = sum > 0 ? weighted / sum : freq.length * 0.25
-    const centroidHz = centroidBin * binHz
-    const tone = Math.min(1, Math.max(0,
-      (Math.log2(Math.max(centroidHz, 200)) - Math.log2(200)) / (Math.log2(8000) - Math.log2(200))
-    ))
-
     m.level += (level - m.level) * 0.25
     m.bass += (bass - m.bass) * 0.35
-    m.tone += (tone - m.tone) * 0.06
-    m.peak = Math.round(peakBin * binHz)
 
     return m
   }, [bands])
@@ -176,7 +157,6 @@ export default function useAnalyser() {
   useEffect(() => () => teardown(), [teardown])
 
   return {
-    metrics,
     bands,
     sample,
     source,

@@ -192,8 +192,6 @@ type Lyrics =
 | `np:get` | renderer → main | `{ np, lyrics }`: current state when the renderer loads or reloads |
 | `lyrics:update` | main → renderer | `{ trackKey, status, lyrics: Lyrics \| null, offsetMs, reason?, debug? }` |
 | `lyrics:offset` | renderer → main | `{ trackKey, offsetMs }` → saved value |
-| `np:pin-source` | renderer → main | `app \| null` |
-| `skin:set` | renderer → main | `skinId`, persisted |
 | `window:hit-test` | renderer → main | `boolean`: cursor over something opaque |
 | `settings:get` / `settings:set` / `settings:update` | both ways | settings |
 | `lyrics:retry` | renderer → main | *Try again* |
@@ -208,7 +206,6 @@ type SkinFrame = {                 // App's frameRef, written once per frame
   lyrics: LyricsUpdate | null;     // +
   positionMs: number;
   playing: boolean;                // +
-  bands: Float32Array;
   bass: number;
   treble: number;                  // last quarter of the bands, smoothed
   level: number;                   // +
@@ -220,11 +217,10 @@ type SkinFrame = {                 // App's frameRef, written once per frame
 };
 ```
 
-`SkinDefinition` is `{ id, name, size, lyricsPlacement, Component }`. The first four live in `shared/skins.json`, because the main process sizes the window from them. `Component` receives `{ frameRef, env }`. `env` is an addition to the spec: it carries the slow-changing data (theme, settings, `np`, `lyr`) and two hooks (`setHitTest`, `setSettings`).
+`SkinDefinition` is `{ id, name, size, lyricsPlacement, Component }`. The first four live in `shared/skins.json`, because the main process sizes the window from them. `Component` receives `{ frameRef, env }`. `env` is an addition to the spec: it carries the slow-changing data (settings, `np`, `lyr`) and two hooks (`setHitTest`, `setSettings`).
 
 ### Departures from the spec, and why
 
-- **The orb isn't an R3F component.** It keeps its own three.js renderer. The spec's contract is to read `frameRef` and never re-render per frame, and it already did that. Rewriting 1,200 lines of shader and physics to change who calls `render()` would change nothing visible.
 - **`.js`/`.jsx`, not `.ts`/`.tsx`, under `src/skins/`.** The project is JavaScript. The file tree follows the spec's suggested structure otherwise.
 - **Plastic.** Since the reference pass, only the lid uses transmission; the rest of the case is a stylised transparent "glass" that draws grey bands and white edges (see the README), and the contact shadow became a blurred plane behind the case. On transmission: the spec allows either `MeshTransmissionMaterial` or `transmission`. I used three's built-in `transmission`, because drei's material forces alpha 1, which in a transparent window paints the desktop behind the case black. I also undo three's "transparent clear → 50% white" before the transmission pass (same reason), and set `thickness` to 0.02–0.03 in scene units (1 = 100 mm). The quality tiers therefore vary DPR, environment resolution and contact shadows; there are no `samples`.
 - **Lyrics placement.** Below the skin, and the window grows to fit it. The skin keeps its size.
@@ -246,7 +242,7 @@ type SkinFrame = {                 // App's frameRef, written once per frame
 | LRCLIB down or 429 | `unavailable`, not cached; retried silently once, and again the next time the track plays | `lyricsClient` |
 | Track changes mid-lookup | Request aborted; a late answer is dropped by `trackKey` | `lyricsClient` |
 | Wrong timestamps | `[` / `]` per track, persisted | `lyricsStore` |
-| Weak GPU, no WebGL2 | CD Case starts at Low; with no WebGL at all, the 2D orb | `webgl.js`, `CdCaseSkin`, `OrbSkin` |
+| Weak GPU, no WebGL2 | CD Case starts at Low; with no WebGL at all, the Lyrics skin | `webgl.js`, `CdCaseSkin`, `App` |
 | Nothing playing | Case closes, disc stops, label shows "—" | `CdCaseSkin` |
 
 ## Acceptance criteria: what was checked here

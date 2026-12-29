@@ -20,7 +20,6 @@ import { useLidToggle } from './interaction/useLidToggle'
 import { useCaseDrag, POSE } from './interaction/useCaseDrag'
 import { useHitTest } from './interaction/useHitTest'
 import { corDaImagem } from './color'
-import DiscBar from './DiscBar'
 import { suporteWebGL } from '../webgl'
 
 const D = CASE_DIMENSIONS
@@ -126,7 +125,7 @@ function Luz({ qualidade }) {
 /* --------------------------------------------------------------------
  * A cena
  * ------------------------------------------------------------------ */
-function Cena({ frameRef, env, qualidade, autoQualidade, onCair, onSubir, tampa, controle, variante, encarte, pausado, semente, onInteracao }) {
+function Cena({ frameRef, env, qualidade, autoQualidade, onCair, onSubir, tampa, controle, variante, encarte, semente, onInteracao }) {
   const { gl, camera, invalidate } = useThree()
 
   const raiz = useRef()
@@ -379,7 +378,7 @@ function Cena({ frameRef, env, qualidade, autoQualidade, onCair, onSubir, tampa,
     pick,
     centroDisco,
     tampaAberta: useCallback(() => tampa.aberta(), [tampa]),
-    onClique: useCallback(() => { tampa.toggle(); onInteracao('abrir'); invalidate() }, [tampa, onInteracao, invalidate]),
+    onClique: useCallback(() => { controle.troca.fechar = false; tampa.toggle(); onInteracao('abrir'); invalidate() }, [tampa, controle, onInteracao, invalidate]),
     onDuploDisco: controle.embaralhar,
     onInteracao: useCallback(() => onInteracao('girar'), [onInteracao]),
     acordar: invalidate,
@@ -393,14 +392,14 @@ function Cena({ frameRef, env, qualidade, autoQualidade, onCair, onSubir, tampa,
       const f = frameRef.current
       const agora = performance.now()
       if (animando.current
-          || (f.playing && !pausado)
+          || f.playing
           || agora - f.lineChangedAt < 900
           || agora - f.trackChangedAt < 1500) invalidate()
       raf = requestAnimationFrame(vigia)
     }
     vigia()
     return () => cancelAnimationFrame(raf)
-  }, [frameRef, invalidate, pausado])
+  }, [frameRef, invalidate])
 
   /* o quadro */
   const giro = useRef({ w: 0, ultimaFaixa: -1, grave: 0, agudo: 0 })
@@ -466,7 +465,7 @@ function Cena({ frameRef, env, qualidade, autoQualidade, onCair, onSubir, tampa,
     }
 
     /* giro do disco */
-    const tocando = !pausado && (f.np ? f.playing : f.level > 0.02)
+    const tocando = f.np ? f.playing : f.level > 0.02
     if (f.trackChangedAt !== g.ultimaFaixa) {
       if (g.ultimaFaixa !== -1 && f.np) g.w -= TRANCO     // o tranco da troca de faixa
       g.ultimaFaixa = f.trackChangedAt
@@ -502,10 +501,10 @@ function Cena({ frameRef, env, qualidade, autoQualidade, onCair, onSubir, tampa,
     if (troca.fase === 'sai' && tampa.estado.x < 0.85) {
       /* A saída espera a tampa: com a mola, o disco chegava ao plano da
        * tampa (~0,12 s) com ela só 35% aberta e passava através dela. Se a
-       * fecharam no meio da espera, a troca desiste (senão ficaria
-       * esperando, e travando outras trocas, até alguém abrir de novo). */
+       * fecharam no meio da espera, o disco novo entra sem
+       * animação (senão a escolha ficaria esperando alguém abrir de novo). */
       if (tampa.aberta()) mexeTroca = true
-      else { troca.fase = null; troca.proxima = null }
+      else { troca.fase = null; controle.aplicarVariante() }
     } else if (troca.fase && discoGrupo.current) {
       troca.t += dt
       const dur = troca.fase === 'sai' ? TROCA_SAI : TROCA_ENTRA
@@ -520,7 +519,14 @@ function Cena({ frameRef, env, qualidade, autoQualidade, onCair, onSubir, tampa,
       sombraDisco.m.opacity = OPACIDADE_SOMBRA_DISCO * (1 - fora)
       if (p >= 1) {
         if (troca.fase === 'sai') { troca.fase = 'entra'; troca.t = 0; controle.aplicarVariante() }
-        else { troca.fase = null; discoGrupo.current.position.y = 0; discoGrupo.current.position.z = Z.discoFundo; sombraDisco.m.opacity = OPACIDADE_SOMBRA_DISCO }
+        else {
+          troca.fase = null
+          discoGrupo.current.position.y = 0
+          discoGrupo.current.position.z = Z.discoFundo
+          sombraDisco.m.opacity = OPACIDADE_SOMBRA_DISCO
+          // a tampa que a troca abriu, a troca fecha
+          if (troca.fechar) { troca.fechar = false; tampa.toggle(false) }
+        }
       }
       mexeTroca = true
     }
@@ -590,7 +596,7 @@ function Cena({ frameRef, env, qualidade, autoQualidade, onCair, onSubir, tampa,
 }
 
 /* --------------------------------------------------------------------
- * A skin: canvas, qualidade, dica e a barra de discos
+ * A skin: canvas, qualidade e dica
  * ------------------------------------------------------------------ */
 export default function CdCaseSkin({ frameRef, env }) {
   const { settings, setSettings } = env
@@ -619,54 +625,42 @@ export default function CdCaseSkin({ frameRef, env }) {
   }, [nivelAuto])
 
   const tampa = useLidToggle()
-  const [aberta, setAberta] = useState(false)
-  const [pausado, setPausado] = useState(false)
   const [semente, setSemente] = useState(SEMENTE_PADRAO)
   const [variante, setVariante] = useState(settings.cdVariant || 'holo')
   const invalidar = useRef(() => {})
-
-  // a variante salva pode mudar por fora (outra janela, reinício)
-  useEffect(() => {
-    if (settings.cdVariant && !controle.troca.fase) setVariante(settings.cdVariant)
-  }, [settings.cdVariant]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* dica "tap the case to open it · drag to turn it": some depois dos primeiros usos */
   const [dica, setDica] = useState((settings.hintsSeen || 0) < 3)
   const contou = useRef(false)
   const onInteracao = useCallback(() => {
-    setAberta(tampa.aberta())
     if (contou.current) return
     contou.current = true
     setDica(false)
     setSettings({ hintsSeen: (settings.hintsSeen || 0) + 1 })
-  }, [tampa, setSettings, settings.hintsSeen])
+  }, [setSettings, settings.hintsSeen])
 
   const controle = useMemo(() => ({
-    troca: { fase: null, t: 0, proxima: null },
+    troca: { fase: null, t: 0, proxima: null, fechar: false },
     embaralhar: () => {
       setSemente((s) => (s * 1103515245 + 12345) >>> 0)
       invalidar.current()
     },
-    aplicarVariante: () => {},
+    aplicarVariante: () => setVariante(controle.troca.proxima),
   }), [])
-  controle.aplicarVariante = () => {
-    const v = controle.troca.proxima
-    if (!v) return
-    setVariante(v)
-    setSettings({ cdVariant: v })
-  }
 
-  const trocarDisco = (v) => {
-    if (v === variante || controle.troca.fase) return
+  // o disco é escolhido no tray: a configuração muda e a troca é animada
+  useEffect(() => {
+    const v = settings.cdVariant || 'holo'
+    const { troca } = controle
+    if (troca.fase === 'sai') { troca.proxima = v; return }
+    if (troca.fase === 'entra') { setVariante(v); return }
+    if (v === variante) return
     // fechado, o disco sairia atravessando a tampa
-    if (!tampa.aberta()) { tampa.toggle(true); setAberta(true) }
-    controle.troca.proxima = v
-    controle.troca.fase = 'sai'
-    controle.troca.t = 0
+    troca.fechar = !tampa.aberta()
+    if (troca.fechar) tampa.toggle(true)
+    Object.assign(troca, { proxima: v, fase: 'sai', t: 0 })
     invalidar.current()
-  }
-
-  const abrir = () => { tampa.toggle(); setAberta(tampa.aberta()); onInteracao(); invalidar.current() }
+  }, [settings.cdVariant]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="skin-canvas cd-skin">
@@ -699,24 +693,12 @@ export default function CdCaseSkin({ frameRef, env }) {
           controle={controle}
           variante={variante}
           encarte={settings.cdInlay !== false}
-          pausado={pausado}
           semente={semente}
           onInteracao={onInteracao}
         />
       </Canvas>
 
       {dica && <p className="cd-dica">Tap the case to open it · drag to turn it</p>}
-
-      <DiscBar
-        variante={variante}
-        aberta={aberta}
-        encarte={settings.cdInlay !== false}
-        pausado={pausado}
-        onVariante={trocarDisco}
-        onAbrir={abrir}
-        onEncarte={() => setSettings({ cdInlay: settings.cdInlay === false })}
-        onPausar={() => { setPausado((p) => !p); invalidar.current() }}
-      />
     </div>
   )
 }

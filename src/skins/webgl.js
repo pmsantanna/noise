@@ -1,7 +1,7 @@
 /**
  * O que a GPU desta máquina aguenta, perguntado uma vez só.
  *
- * Sem WebGL nenhum, toda skin 3D cai para o orbe 2D. Sem WebGL2, o CD
+ * Sem WebGL nenhum, o CD Case dá lugar à skin que é só letra. Sem WebGL2, o CD
  * Case roda na qualidade baixa (sem passe de transmissão).
  */
 let cache = null

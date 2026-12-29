@@ -1,13 +1,14 @@
 {
-  "orb": {
-    "name": "Orb",
-    "size": { "width": 320, "height": 380 },
-    "lyricsPlacement": "below"
-  },
   "cd-case": {
     "name": "CD Case",
     "size": { "width": 420, "height": 480 },
-    "lyricsPlacement": "below"
+    "lyricsPlacement": "below",
+    "discs": {
+      "holo": "Holo",
+      "prata": "Silver",
+      "rosa": "Rose",
+      "opala": "Opal"
+    }
   },
   "lyrics": {
     "name": "Lyrics",

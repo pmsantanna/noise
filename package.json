@@ -3,7 +3,7 @@
   "productName": "Noise",
   "version": "0.2.0",
   "private": true,
-  "description": "A chrome orb — or a CD case — that listens to whatever your machine is playing, and sings along.",
+  "description": "A CD case in the corner of your screen that listens to whatever your machine is playing, and sings along.",
   "main": "electron/main.js",
   "scripts": {
     "dev": "concurrently -k \"vite\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
