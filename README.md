@@ -17,7 +17,9 @@ Not a full-screen visualizer — a small desktop object. Frameless, transparent,
 
 ## Installing
 
-Download `Noise-Setup-x.y.z.exe` from the [Releases](https://github.com/pmsantanna/noise/releases) page and run it. It needs 64-bit Windows 10 1809 or later, installs for the current user without asking for administrator rights, and brings everything with it: no Node or .NET required.
+Download `Noise-Setup-x.y.z.exe` from the [Releases](https://github.com/pmsantanna/noise/releases) page and run it. The wizard, in English or Portuguese, lets you choose the folder, a desktop shortcut and whether Noise starts with Windows, and opens the app at the end. It needs 64-bit Windows 10 1809 or later, installs for the current user without asking for administrator rights, and brings everything with it: no Node or .NET required.
+
+To update, run the newer installer over the old one. It closes Noise by itself and keeps your settings.
 
 The installer is not code-signed, so Windows SmartScreen may show *Windows protected your PC*. *More info → Run anyway* continues.
 
@@ -139,6 +141,7 @@ Everything is in the tray menu. Click the tray icon to show or hide the window.
 - **Graphics quality** — *Automatic*, *High*, *Medium* or *Low*.
 - **Now playing** — the sidecar's state; *Show lyrics*; *Visible lines* (1, 3 or 5); the lyrics offset for the current track; *Preferred source* (automatic, system media only, Spotify Web only); *Pin source app*; *Ignore apps*; and the Spotify Web connection.
 - **Always on top** — keep the window above everything, including full-screen apps.
+- **Start with Windows** — the same switch the installer offers. Only in the installed app.
 - **Click-through** — let every click pass to whatever is underneath.
 - **Reset position** — snaps the window back to the bottom-right corner of whichever monitor your cursor is on.
 
@@ -189,17 +192,17 @@ npm run package
 
 The installer lands in `release/`. Run it on Windows: on Linux it needs a working 32-bit Wine.
 
-GitHub does the same on a Windows machine (`.github/workflows/windows.yml`). Every push that touches the app builds the installer, installs it, opens the app and keeps the `.exe` as an artifact of the run. To make a release, raise `version` in `package.json`, merge, and push the matching tag:
+GitHub does the same on a Windows machine (`.github/workflows/windows.yml`). Every push that touches the app builds the installer, installs it, opens the app, updates it, uninstalls it and keeps the `.exe` as an artifact of the run. To make a release, raise `version` in `package.json`, merge, and push the matching tag:
 
 ```bash
-git tag v0.3.0
+git tag v0.4.0
 ```
 
 ```bash
-git push origin v0.3.0
+git push origin v0.4.0
 ```
 
-That creates a **draft** release with the installer attached. Try it, then publish the draft.
+Tag an up-to-date `main`: a tag on an older commit does not carry the release step. That creates a **draft** release with the installer attached. Try it, then publish the draft.
 
 The app was renamed to Noise. On first launch under the new name, `spotify.json`, the settings and the lyrics cache are copied from the old data folder if they exist.
 
