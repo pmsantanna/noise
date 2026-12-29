@@ -1,6 +1,5 @@
 import { lazy } from 'react'
 import SKIN_DATA from '../../shared/skins.json'
-import OrbSkin from './orb/OrbSkin'
 import LyricsSkin from './lyrics/LyricsSkin'
 
 /**
@@ -12,15 +11,14 @@ import LyricsSkin from './lyrics/LyricsSkin'
  * deles para dimensionar a janela e montar o menu.
  *
  * O componente recebe `frameRef` — o quadro atualizado fora do React, lido
- * a cada frame sem re-render — e `env`, com o que muda devagar (tema,
- * configurações, faixa, letra) e os ganchos que a skin pode usar
+ * a cada frame sem re-render — e `env`, com o que muda devagar (configurações,
+ * faixa, letra) e os ganchos que a skin pode usar
  * (hit-test, salvar configuração).
  *
  * O CD Case é carregado sob demanda: three/fiber e drei só entram na
  * memória de quem escolher o estojo.
  */
 const COMPONENTES = {
-  orb: OrbSkin,
   'cd-case': lazy(() => import('./cd-case/CdCaseSkin')),
   lyrics: LyricsSkin,
 }
