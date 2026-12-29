@@ -1,0 +1,54 @@
+name: TEMP queda do instalador
+on:
+  push:
+    paths: ['.github/workflows/temp-queda.yml']
+permissions:
+  contents: read
+jobs:
+  monta:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - run: npm ci
+      - run: npm run package
+      - uses: actions/upload-artifact@v4
+        with: { name: setup, path: 'release/Noise-Setup-*.exe', retention-days: 1 }
+  repete:
+    needs: monta
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix: { n: [1, 2, 3, 4] }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: novo }
+      - name: Repete
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v0.3.0 -R ${{ github.repository }} -p '*.exe' -D velho
+          $k='HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+          New-Item $k -Force | Out-Null; New-Item C:\dumps -ItemType Directory | Out-Null
+          Set-ItemProperty $k DumpFolder 'C:\dumps'; Set-ItemProperty $k DumpType 2 -Type DWord
+          $dir="$env:LOCALAPPDATA\Programs\Noise"
+          function Vez($rotulo, $exe) {
+            $t=Get-Date; $p=Start-Process $exe '/S' -PassThru
+            if (!$p.WaitForExit(90000)) { "PASSO $rotulo TRAVOU"; $p.Kill(); return }
+            "PASSO $rotulo codigo=$('{0:X}' -f $p.ExitCode) s=$([int]((Get-Date)-$t).TotalSeconds) exe=$(Test-Path $dir\Noise.exe)"
+            $u="$dir\Uninstall Noise.exe"
+            if (Test-Path $u) { $q=Start-Process $u "/S _?=$dir" -PassThru; [void]$q.WaitForExit(60000); if ($q.ExitCode) { "PASSO desinstala codigo=$('{0:X}' -f $q.ExitCode)" } }
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          $novo=(Get-Item novo/*.exe).FullName; $velho=(Get-Item velho/*.exe).FullName
+          $fim=(Get-Date).AddMinutes(5); $i=0
+          while ((Get-Date) -lt $fim -and $i -lt 25) { $i++; Vez "novo$i" $novo; if ($i % 3 -eq 0) { Vez "velho$i" $velho } }
+          Start-Sleep 5
+          Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error'} -MaxEvents 40 -ErrorAction SilentlyContinue | % { "PASSO evento " + ($_.Message -replace '\s+',' ') }
+          $cdb='C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\cdb.exe'; "PASSO cdb $(Test-Path $cdb)"
+          Get-ChildItem C:\dumps | Select-Object -First 3 | % { "PASSO dump $($_.Name)"; if (Test-Path $cdb) { & $cdb -z $_.FullName -c '.ecxr;kb 30;lm;q' 2>&1 | Select-Object -Last 110 | % { "CDB $_" } } }
