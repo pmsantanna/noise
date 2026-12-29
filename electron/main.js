@@ -518,6 +518,13 @@ function menuNowPlaying() {
   ]
 }
 
+/* Iniciar com o Windows: a mesma chave do registro que a opção do
+ * instalador escreve (build/installer.nsh), com o APP_ID de nome. Só no app
+ * instalado: em desenvolvimento registraria o electron.exe cru. */
+const podeIniciarComWindows = () => process.platform === 'win32' && app.isPackaged
+const iniciaComWindows = () => app.getLoginItemSettings().launchItems
+  .some((i) => i.name === APP_ID && i.enabled)
+
 function trayMenu() {
   const c = cfg()
   return Menu.buildFromTemplate([
@@ -593,6 +600,15 @@ function trayMenu() {
       checked: ui.ghost,
       click: () => { ui.ghost = !ui.ghost; aplicarCliques(); refreshTray() },
     },
+    ...(podeIniciarComWindows() ? [{
+      label: 'Start with Windows',
+      type: 'checkbox',
+      checked: iniciaComWindows(),
+      click: () => {
+        app.setLoginItemSettings({ openAtLogin: !iniciaComWindows(), name: APP_ID })
+        refreshTray()
+      },
+    }] : []),
     { label: 'Show', click: () => { win ? win.show() : createWindow() } },
     { label: 'Hide', click: () => win && win.hide() },
     {
@@ -716,7 +732,14 @@ ipcMain.on('ui:extra-height', (_e, px) => {
 
 if (process.platform === 'win32') app.setAppUserModelId(APP_ID)
 
+// abrir pelo atalho com o Noise já rodando mostra a janela que existe, em
+// vez de pôr uma segunda case por cima da primeira
+const unico = app.requestSingleInstanceLock()
+if (!unico) app.quit()
+app.on('second-instance', () => { if (win) win.show(); else if (app.isReady()) createWindow() })
+
 app.whenReady().then(() => {
+  if (!unico) return
   migrarUserData()
   iniciarNowPlaying()
   installDisplayMediaHandler()
