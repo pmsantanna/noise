@@ -1,7 +1,7 @@
 {
   "name": "noise",
   "productName": "Noise",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "A CD case in the corner of your screen that listens to whatever your machine is playing, and sings along.",
   "main": "electron/main.js",

@@ -195,11 +195,11 @@ The installer lands in `release/`. Run it on Windows: on Linux it needs a workin
 GitHub does the same on a Windows machine (`.github/workflows/windows.yml`). Every push that touches the app builds the installer, installs it, opens the app, updates it, uninstalls it and keeps the `.exe` as an artifact of the run. To make a release, raise `version` in `package.json`, merge, and push the matching tag:
 
 ```bash
-git tag v0.4.0
+git tag v0.4.1
 ```
 
 ```bash
-git push origin v0.4.0
+git push origin v0.4.1
 ```
 
 Tag an up-to-date `main`: a tag on an older commit does not carry the release step. That creates a **draft** release with the installer attached. Try it, then publish the draft.

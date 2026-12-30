@@ -4,8 +4,10 @@ const css = `
 :root {
   --void:     #0b0c0e;
   --hairline: rgba(220, 230, 234, 0.10);
-  --ash:      #6f7479;
+  --ash:      #c6d0d5;
   --mercury:  #dce6ea;
+  --lume:     #f4f8fa;
+  --sombra:   drop-shadow(0 0 1px rgba(8, 9, 12, 0.85)) drop-shadow(0 1px 4px rgba(8, 9, 12, 0.6));
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -50,6 +52,13 @@ body {
 /* arrasto feito à mão (CD Case): mesma cara, outro mecanismo */
 .mover { -webkit-app-region: no-drag; cursor: grab; }
 .mover:active { cursor: grabbing; }
+
+/* O texto fica direto sobre o que estiver atrás da janela: neve de um
+   jogo, planilha, papel de parede. A sombra o descola de fundos claros. Vai
+   como filtro no bloco, e não como text-shadow, porque as linhas cortam o
+   que passa delas e a sombra sairia aparada. Pede texto claro: num cinza
+   médio ela só borra. */
+.np, .lyr-skin, .cd-dica { filter: var(--sombra); }
 
 /* now playing: a faixa embaixo da skin */
 .np {
@@ -114,10 +123,10 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ash);
-  opacity: 0.5;
+  opacity: 0.76;
   transition: opacity 0.15s ease, color 0.15s ease;
 }
-.lyr-ativa { color: var(--mercury); opacity: 1; font-weight: 400; }
+.lyr-ativa { color: var(--lume); opacity: 1; font-weight: 400; }
 .lyr-vazia { opacity: 0; }
 
 .lyr-plano-txt {
